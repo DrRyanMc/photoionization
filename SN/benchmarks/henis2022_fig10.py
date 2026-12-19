@@ -78,6 +78,11 @@ def main():
     parser.add_argument('--collision-scale', type=float, default=1.0,
                         help='multiplies EII and TBR rates together (preserves detailed balance)')
     parser.add_argument('--rr-scale', type=float, default=1.0, help='multiplies radiative recombination rates')
+    parser.add_argument('--recombination', choices=('escape', 'split'), default='escape',
+                        help='escape: all RR energy lost (paper); split: transport ground-capture photons')
+    parser.add_argument('--excited-escape', type=float, default=1.0,
+                        help='split model: fraction of excited-capture RR energy that leaves the gas')
+    parser.add_argument('--emission-sn', type=int, default=8, help='S_N order of the recombination field')
     parser.add_argument('--isotropic', type=int, default=0, help='S_N order; 0 = normal beam (paper)')
     parser.add_argument('--cells', type=int, default=400)
     parser.add_argument('--dt', type=float, default=1e-4)
@@ -110,7 +115,9 @@ def main():
     if args.physics == 'full':
         physics = dict(group_energy=0.5*(group_edges[:-1] + group_edges[1:]),
                        processes=tuple(p for p in args.processes.split(',') if p), Te0=TE_INITIAL,
-                       rate_scale=(args.collision_scale, args.rr_scale, args.collision_scale))
+                       rate_scale=(args.collision_scale, args.rr_scale, args.collision_scale),
+                       recombination=args.recombination, excited_escape=args.excited_escape,
+                       group_edges=group_edges, emission_sn=args.emission_sn)
 
     solver = PIFrontSolver(edges, sigma_pi, N_ATOM, J, mu, w, dt=args.dt, tol=1e-8, **physics)
     U0 = np.sum(solver.U*solver.h) if solver.energy else 0.0
@@ -120,7 +127,8 @@ def main():
     h = solver.history
     print(f"iterations per step: mean {np.mean(h['iterations']):.2f}, max {max(h['iterations'])}; "
           f"Newton per step: mean {np.mean(h['newton_iterations']):.1f}, max {max(h['newton_iterations'])}")
-    absorbed = np.sum(h['photons_in']) - np.sum(h['photons_out']) - h['radiation_content'][-1]
+    absorbed = (np.sum(h['photons_in']) + np.sum(h['photons_emitted']) - np.sum(h['photons_out'])
+                - h['radiation_content'][-1])
     print(f"photon balance: {(absorbed - np.sum(h['photoionizations']))/np.sum(h['photons_in']):.2e}")
     if solver.energy:
         balance = (np.sum(h['energy_in']) - np.sum(h['energy_out']) - h['radiation_energy'][-1]

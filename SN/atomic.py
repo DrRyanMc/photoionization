@@ -14,11 +14,18 @@ Z = 7
 # Ionization energies Eth[m], state m -> m+1 [keV] (Nitrogen().Eth).
 ETH = np.array([0.01453, 0.02960, 0.04745, 0.07747, 0.09789, 0.5521, 0.6671])
 
-# Statistical weights for states 0..7 (Nitrogen().g_q for 0..6, 1.0 for bare nucleus).
-G_STAT = np.array([4.0, 1.0, 2.0, 1.0, 2.0, 1.0, 2.0, 1.0])
+# Ground-TERM statistical weights (2S+1)(2L+1) for states 0..7: N I 4S, N II 3P, N III 2P, N IV 1S,
+# N V 2S, N VI 1S, N VII 2S, bare. Utils' g_q uses J-level weights (N II 3P0 = 1, N III 2P1/2 = 2), which
+# is wrong when fine-structure levels are thermally populated and makes Milne ground recombination exceed
+# the total recombination rate for N II -> N I.
+G_STAT = np.array([4.0, 9.0, 6.0, 1.0, 2.0, 1.0, 2.0, 1.0])
 
 # Cumulative ionization energy to reach state m from state 0 [keV].
 B_CUM = np.concatenate(([0.0], np.cumsum(ETH)))
+
+# Inner-shell (K) edges where Nitrogen().pi_n switches to a subshell sum (Nitrogen().Emax); He-/H-like
+# have no inner shell. Photoionization above these leaves a 1s hole, i.e. not the ground state.
+EMAX = np.array([0.4048, 0.4236, 0.4473, 0.4753, 0.5043, np.inf, np.inf])
 
 # Radiative recombination fit parameters (rr_n1..rr_n7), column m = level (m+1).
 _RR_A = np.array([6.387e-10, 2.410e-9, 7.923e-10, 1.553e-10, 6.245e-11, 2.388e-10, 6.170e-10])
@@ -81,3 +88,31 @@ def saha_ratio(T, ne):
     U = ETH / T_col
     with np.errstate(under='ignore'):
         return saha_factor(T) * np.exp(-U) / ne_col
+
+
+def ground_recombination_spectrum(T, group_edges, sigma_pi):
+    """
+    Milne-relation (detailed balance) recombination into the ground state of charge state m
+    from m+1, per photon-energy group [cm^3/ns], shape (M, 7, G):
+        alpha_g(E) dE = 8 pi E^2 / (h^3 c^2) sigma_m(E) exp(-(E - ETH_m)/T) dE / saha_factor_m(T).
+    sigma_pi : (7, G) flat group-averaged cross sections; within the threshold group the average is
+    rescaled to the part of the group above threshold. Only the outer-shell channel (E < EMAX) is used.
+    Remaining non-ground channels in the total cross sections (e.g. 2s ionization) make this an upper
+    bound for N I-N III; callers should cap it at the total recombination rate.
+    """
+    T = np.atleast_1d(np.asarray(T, float))
+    lo, hi = group_edges[:-1][None, :], group_edges[1:][None, :]
+    a = np.maximum(lo, ETH[:, None])
+    above = hi > ETH[:, None]
+    sigma_above = np.where(above, sigma_pi*(hi - lo)/np.where(above, hi - a, 1.0), 0.0)
+    pref = 8.0*np.pi/(Constants.h**3*Constants.c**2)*sigma_above
+    b = np.minimum(hi, EMAX[:, None])
+    above &= b > a
+
+    Tc = T[:, None, None]
+    x_a = (a - ETH[:, None])[None]/Tc
+    x_b = (b - ETH[:, None])[None]/Tc
+    with np.errstate(under='ignore', over='ignore', invalid='ignore'):
+        integral = Tc*(np.exp(-x_a)*(a**2 + 2*a*Tc + 2*Tc**2) - np.exp(-x_b)*(b**2 + 2*b*Tc + 2*Tc**2))
+    integral = np.where(above[None], np.maximum(integral, 0.0), 0.0)
+    return pref[None]*integral/saha_factor(T)[:, :, None]

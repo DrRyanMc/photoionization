@@ -3,7 +3,9 @@ Compiled per-cell backward-Euler solve for charge states and electron temperatur
 
 Same equations as PIFrontSolver._residual: for each cell, unknowns x = (n/N, T) with
     Rn = (n - n_old - dt K(T, n_e) n)/N
-    RT = (U(n, T) - U_old - dt [sum_m e_m n_m - P_rr(n, T)])/(1.5 N)
+    RT = (U(n, T) - U_old - dt [sum_m e_m n_m - n_e sum_m n_{m+1} L_m(T)])/(1.5 N)
+where L_m = agE_m + f*max(rr_m - ag_m, 0)*(1.5 T + Eth_m) is the recombination energy leaving
+the gas (ag = agE = 0, f = 1 recovers "all recombination radiation escapes").
 Newton with an analytic n-Jacobian and a finite-difference T column; if Newton fails, the
 same equation is solved by continuation in dt (theta*dt, theta -> 1).
 """
@@ -38,7 +40,13 @@ def cell_rates(T, mult, eii, rr, tbr):
 
 
 @njit(cache=True)
-def cell_residual(n, T, n_old, U_old, N, I, e, dt, energy, eii, rr, tbr, F):
+def _rr_loss(T, rr, ag, agE, f, m):
+    """Energy radiated away per (n_e n_{m+1}) [keV cm^3/ns]: ground-capture photons + escaping excited captures."""
+    return agE[m] + f*max(rr[m] - ag[m], 0.0)*(1.5*T + _ETH[m])
+
+
+@njit(cache=True)
+def cell_residual(n, T, n_old, U_old, N, I, e, ag, agE, f, dt, energy, eii, rr, tbr, F):
     L = n.size
     ne = 0.0
     for m in range(L):
@@ -58,14 +66,14 @@ def cell_residual(n, T, n_old, U_old, N, I, e, dt, energy, eii, rr, tbr, F):
     gain = 0.0
     U = 1.5*(N + ne)*T
     for m in range(L - 1):
-        gain += e[m]*n[m] - ne*n[m + 1]*rr[m]*(1.5*T + _ETH[m])
+        gain += e[m]*n[m] - ne*n[m + 1]*_rr_loss(T, rr, ag, agE, f, m)
     for m in range(L):
         U += n[m]*_B_CUM[m]
     F[L] = (U - U_old - dt*gain)/(1.5*N)
 
 
 @njit(cache=True)
-def cell_jacobian(n, T, n_old, U_old, N, I, e, dt, energy, flags, eii, rr, tbr, F, J):
+def cell_jacobian(n, T, n_old, U_old, N, I, e, ag, agE, f, dt, energy, flags, eii, rr, tbr, F, J):
     """Jacobian of cell_residual w.r.t. (n/N, T); F must hold the residual at (n, T)."""
     L = n.size
     ne = 0.0
@@ -92,11 +100,11 @@ def cell_jacobian(n, T, n_old, U_old, N, I, e, dt, energy, flags, eii, rr, tbr, 
         return
     s = 0.0
     for m in range(L - 1):
-        s += n[m + 1]*rr[m]*(1.5*T + _ETH[m])
+        s += n[m + 1]*_rr_loss(T, rr, ag, agE, f, m)
     for j in range(L):
         dgain = -j*s
         if j >= 1:
-            dgain -= ne*rr[j - 1]*(1.5*T + _ETH[j - 1])
+            dgain -= ne*_rr_loss(T, rr, ag, agE, f, j - 1)
         if j < L - 1:
             dgain += e[j]
         J[L, j] = (1.5*j*T + _B_CUM[j] - dt*dgain)/1.5
@@ -104,13 +112,13 @@ def cell_jacobian(n, T, n_old, U_old, N, I, e, dt, energy, flags, eii, rr, tbr, 
     eii2, rr2, tbr2 = np.empty_like(eii), np.empty_like(rr), np.empty_like(tbr)
     cell_rates(T + dT, flags, eii2, rr2, tbr2)
     F2 = np.empty_like(F)
-    cell_residual(n, T + dT, n_old, U_old, N, I, e, dt, energy, eii2, rr2, tbr2, F2)
+    cell_residual(n, T + dT, n_old, U_old, N, I, e, ag, agE, f, dt, energy, eii2, rr2, tbr2, F2)
     for i in range(L + 1):
         J[i, L] = (F2[i] - F[i])/dT
 
 
 @njit(cache=True)
-def cell_newton(n0, T0, n_old, U_old, N, I, e, dt, energy, flags, tol, max_iter):
+def cell_newton(n0, T0, n_old, U_old, N, I, e, ag, agE, f, dt, energy, flags, tol, max_iter):
     """Returns (n, T, iterations, converged)."""
     L = n0.size
     n = n0.copy()
@@ -121,7 +129,7 @@ def cell_newton(n0, T0, n_old, U_old, N, I, e, dt, energy, flags, tol, max_iter)
     prev_step = np.inf
     for k in range(1, max_iter + 1):
         cell_rates(T, flags, eii, rr, tbr)
-        cell_residual(n, T, n_old, U_old, N, I, e, dt, energy, eii, rr, tbr, F)
+        cell_residual(n, T, n_old, U_old, N, I, e, ag, agE, f, dt, energy, eii, rr, tbr, F)
         res = abs(F[L])/T
         for m in range(L):
             res = max(res, abs(F[m]))
@@ -129,7 +137,7 @@ def cell_newton(n0, T0, n_old, U_old, N, I, e, dt, energy, flags, tol, max_iter)
             return n, T, k, False
         if res < tol:
             return n, T, k - 1, True
-        cell_jacobian(n, T, n_old, U_old, N, I, e, dt, energy, flags, eii, rr, tbr, F, J)
+        cell_jacobian(n, T, n_old, U_old, N, I, e, ag, agE, f, dt, energy, flags, eii, rr, tbr, F, J)
         dx = -np.linalg.solve(J, F)
         step = 0.0
         total = 0.0
@@ -150,16 +158,17 @@ def cell_newton(n0, T0, n_old, U_old, N, I, e, dt, energy, flags, tol, max_iter)
 
 
 @njit(cache=True)
-def cell_solve(n_guess, T_guess, n_old, T_old, U_old, N, I, e, dt, energy, flags, tol, max_iter):
+def cell_solve(n_guess, T_guess, n_old, T_old, U_old, N, I, e, ag, agE, f, dt, energy, flags, tol, max_iter):
     """Newton from the guess; on failure, continuation in dt from the old state."""
-    n, T, total, ok = cell_newton(n_guess, T_guess, n_old, U_old, N, I, e, dt, energy, flags, tol, max_iter)
+    n, T, total, ok = cell_newton(n_guess, T_guess, n_old, U_old, N, I, e, ag, agE, f, dt, energy, flags,
+                                  tol, max_iter)
     if ok:
         return n, T, total, True
     theta, dtheta = 0.0, 0.125
     n_c, T_c = n_old.copy(), T_old
     while theta < 1.0:
         step = min(dtheta, 1.0 - theta)
-        n_try, T_try, k, ok = cell_newton(n_c, T_c, n_old, U_old, N, I, e, (theta + step)*dt,
+        n_try, T_try, k, ok = cell_newton(n_c, T_c, n_old, U_old, N, I, e, ag, agE, f, (theta + step)*dt,
                                           energy, flags, tol, max_iter)
         total += k
         if ok:
@@ -174,7 +183,8 @@ def cell_solve(n_guess, T_guess, n_old, T_old, U_old, N, I, e, dt, energy, flags
 
 
 @njit(cache=True)
-def solve_cells(n_guess, T_guess, n_old, T_old, U_old, N, I, e, dt, energy, flags, tol, max_iter):
+def solve_cells(n_guess, T_guess, n_old, T_old, U_old, N, I, e, ag, agE, f, dt, energy, flags, tol, max_iter):
+    """ag, agE : (M, Z) ground-state recombination [cm^3/ns] and energy [keV cm^3/ns] coefficients."""
     M = n_guess.shape[0]
     n_new = np.empty_like(n_guess)
     T_new = np.empty(M)
@@ -182,7 +192,7 @@ def solve_cells(n_guess, T_guess, n_old, T_old, U_old, N, I, e, dt, energy, flag
     ok = np.ones(M, dtype=np.bool_)
     for i in range(M):
         n_i, T_i, k, ok_i = cell_solve(n_guess[i], T_guess[i], n_old[i], T_old[i], U_old[i], N[i],
-                                       I[i], e[i], dt, energy, flags, tol, max_iter)
+                                       I[i], e[i], ag[i], agE[i], f, dt, energy, flags, tol, max_iter)
         n_new[i] = n_i
         T_new[i] = T_i
         iters[i] = k

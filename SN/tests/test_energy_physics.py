@@ -304,6 +304,11 @@ def test_newton_jacobian_matches_finite_difference():
 
     I_pi = rng.uniform(10.0, 100.0, size=(M, atomic.Z))
     e_pi = 0.1*I_pi
+    # Split-recombination energy terms: ground capture coefficients and a partial excited escape.
+    rr_ref = atomic.rr_coeff(T_eval)
+    ag = rng.uniform(0.1, 0.9, size=(M, atomic.Z))*rr_ref
+    agE = ag*rng.uniform(0.05, 0.7, size=(M, atomic.Z))
+    solver.excited_escape = 0.3
 
     J = np.zeros((M, L + 1, L + 1))
     F_compiled = np.zeros((M, L + 1))
@@ -312,13 +317,14 @@ def test_newton_jacobian_matches_finite_difference():
         eii, rr, tbr = np.empty(atomic.Z), np.empty(atomic.Z), np.empty(atomic.Z)
         local_solve.cell_rates(T_eval[i], flags, eii, rr, tbr)
         local_solve.cell_residual(n_eval[i], T_eval[i], solver.n[i], solver.U[i], solver.n_atom[i],
-                                  I_pi[i], e_pi[i], solver.dt, True, eii, rr, tbr, F_compiled[i])
+                                  I_pi[i], e_pi[i], ag[i], agE[i], 0.3, solver.dt, True, eii, rr, tbr,
+                                  F_compiled[i])
         local_solve.cell_jacobian(n_eval[i], T_eval[i], solver.n[i], solver.U[i], solver.n_atom[i],
-                                  I_pi[i], e_pi[i], solver.dt, True, flags, eii, rr, tbr,
+                                  I_pi[i], e_pi[i], ag[i], agE[i], 0.3, solver.dt, True, flags, eii, rr, tbr,
                                   F_compiled[i], J[i])
 
     def residual_vec(n, T):
-        Rn, RT = solver._residual(n, T, solver._coefficients(T), I_pi, e_pi)
+        Rn, RT = solver._residual(n, T, solver._coefficients(T), I_pi, e_pi, ag=ag, agE=agE)
         return np.concatenate([Rn, RT[:, None]], axis=1)
 
     F_python = residual_vec(n_eval, T_eval)
