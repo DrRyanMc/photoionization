@@ -184,6 +184,23 @@ def test_0d_collisional_saha_equilibrium():
     assert checked > 0
 
 
+@pytest.mark.parametrize("scale", [0.5, 2.0])
+def test_rate_scale_reaches_compiled_solve(scale):
+    """rate_scale must change the compiled local solve: early RR recombination scales linearly."""
+    mu, w = quadrature.beam()
+    n_init = np.zeros((1, atomic.Z + 1))
+    n_init[0, 1] = 4.3e20
+
+    def recombined(rr_scale):
+        solver = PIFrontSolver(np.array([0.0, 1.0]), np.zeros((atomic.Z, 1)), 4.3e20, lambda t: np.zeros(1),
+                               mu, w, 1e-7, group_energy=np.array([0.1]), Te0=0.02, processes=('rr',),
+                               n_init=n_init, rate_scale=(1.0, rr_scale, 1.0))
+        solver.step()
+        return solver.n[0, 0]
+
+    np.testing.assert_allclose(recombined(scale)/recombined(1.0), scale, rtol=1e-4)
+
+
 # ---------------------------------------------------------------------------
 # 4. 0D radiative recombination only: material-energy loss matches the
 #    recorded RR energy exactly, m=0 grows monotonically, and the scheme
@@ -290,10 +307,10 @@ def test_newton_jacobian_matches_finite_difference():
 
     J = np.zeros((M, L + 1, L + 1))
     F_compiled = np.zeros((M, L + 1))
-    flags = np.array([True, True, True])
+    flags = np.array([1.0, 1.0, 1.0])
     for i in range(M):
         eii, rr, tbr = np.empty(atomic.Z), np.empty(atomic.Z), np.empty(atomic.Z)
-        local_solve.cell_rates(T_eval[i], True, True, True, eii, rr, tbr)
+        local_solve.cell_rates(T_eval[i], flags, eii, rr, tbr)
         local_solve.cell_residual(n_eval[i], T_eval[i], solver.n[i], solver.U[i], solver.n_atom[i],
                                   I_pi[i], e_pi[i], solver.dt, True, eii, rr, tbr, F_compiled[i])
         local_solve.cell_jacobian(n_eval[i], T_eval[i], solver.n[i], solver.U[i], solver.n_atom[i],

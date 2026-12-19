@@ -22,16 +22,17 @@ _EII = np.vstack([atomic._EII_A, atomic._EII_P, atomic._EII_X, atomic._EII_K])
 
 
 @njit(cache=True)
-def cell_rates(T, use_eii, use_rr, use_tbr, eii, rr, tbr):
+def cell_rates(T, mult, eii, rr, tbr):
+    """Rate coefficients times mult = (eii, rr, tbr) multipliers; 0 disables a process."""
     for m in range(eii.size):
         U = _ETH[m]/T
         pref = 1e-9*_EII[0, m]*(1.0 + _EII[1, m]*np.sqrt(U))/(_EII[2, m] + U)*U**_EII[3, m]
-        eii[m] = pref*np.exp(-U) if use_eii else 0.0
-        tbr[m] = pref/(_SAHA_G[m]*(_SAHA_C*T)**1.5) if use_tbr else 0.0
-        if use_rr:
+        eii[m] = mult[0]*pref*np.exp(-U) if mult[0] != 0.0 else 0.0
+        tbr[m] = mult[2]*pref/(_SAHA_G[m]*(_SAHA_C*T)**1.5) if mult[2] != 0.0 else 0.0
+        if mult[1] != 0.0:
             B = _RR[1, m] + _RR[4, m]*np.exp(-_RR[5, m]/T)
             s0 = np.sqrt(T/_RR[2, m])
-            rr[m] = 1e-9*_RR[0, m]/(s0*(1.0 + s0)**(1.0 - B)*(1.0 + np.sqrt(T/_RR[3, m]))**(1.0 + B))
+            rr[m] = mult[1]*1e-9*_RR[0, m]/(s0*(1.0 + s0)**(1.0 - B)*(1.0 + np.sqrt(T/_RR[3, m]))**(1.0 + B))
         else:
             rr[m] = 0.0
 
@@ -101,7 +102,7 @@ def cell_jacobian(n, T, n_old, U_old, N, I, e, dt, energy, flags, eii, rr, tbr, 
         J[L, j] = (1.5*j*T + _B_CUM[j] - dt*dgain)/1.5
     dT = 1e-7*T
     eii2, rr2, tbr2 = np.empty_like(eii), np.empty_like(rr), np.empty_like(tbr)
-    cell_rates(T + dT, flags[0], flags[1], flags[2], eii2, rr2, tbr2)
+    cell_rates(T + dT, flags, eii2, rr2, tbr2)
     F2 = np.empty_like(F)
     cell_residual(n, T + dT, n_old, U_old, N, I, e, dt, energy, eii2, rr2, tbr2, F2)
     for i in range(L + 1):
@@ -119,7 +120,7 @@ def cell_newton(n0, T0, n_old, U_old, N, I, e, dt, energy, flags, tol, max_iter)
     J = np.empty((L + 1, L + 1))
     prev_step = np.inf
     for k in range(1, max_iter + 1):
-        cell_rates(T, flags[0], flags[1], flags[2], eii, rr, tbr)
+        cell_rates(T, flags, eii, rr, tbr)
         cell_residual(n, T, n_old, U_old, N, I, e, dt, energy, eii, rr, tbr, F)
         res = abs(F[L])/T
         for m in range(L):

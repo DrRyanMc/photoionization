@@ -21,7 +21,8 @@ PROCESSES = ('rr', 'eii', 'tbr')
 
 class PIFrontSolver:
     def __init__(self, edges, sigma_pi, n_atom, incident_current, mu, w, dt,
-                 group_energy=None, Te0=1e-5, processes=(), n_init=None, c=Constants.c, lumped=True,
+                 group_energy=None, Te0=1e-5, processes=(), n_init=None, rate_scale=(1.0, 1.0, 1.0),
+                 c=Constants.c, lumped=True,
                  tol=1e-10, max_iter=200, newton_tol=1e-11, newton_max=25):
         """
         edges            : (M+1,) cell edges [cm]
@@ -33,6 +34,7 @@ class PIFrontSolver:
         Te0              : initial electron temperature [keV], scalar or (M,)
         processes        : subset of ('rr', 'eii', 'tbr'); requires nitrogen (Z = 7)
         n_init           : (M, Z+1) initial charge-state densities; overrides n_atom
+        rate_scale       : multipliers on the (eii, rr, tbr) rate coefficients (sensitivity studies)
         """
         self.edges = np.asarray(edges, dtype=float)
         self.h = np.diff(self.edges)
@@ -52,7 +54,7 @@ class PIFrontSolver:
         if (processes or self.energy) and Z != atomic.Z:
             raise ValueError("Collisional processes and the energy equation use nitrogen data (Z = 7).")
         self.processes = tuple(processes)
-        self._flags = np.array([p in self.processes for p in ('eii', 'rr', 'tbr')])
+        self._flags = np.array([float(p in self.processes) for p in ('eii', 'rr', 'tbr')])*np.asarray(rate_scale, float)
         self.group_energy = None if group_energy is None else np.asarray(group_energy, dtype=float)
         self.charge = np.arange(Z + 1, dtype=float)
 
@@ -80,9 +82,10 @@ class PIFrontSolver:
 
     def _coefficients(self, T):
         zero = np.zeros((T.size, self.sigma_pi.shape[0]))
-        return (atomic.eii_coeff(T) if 'eii' in self.processes else zero,
-                atomic.rr_coeff(T) if 'rr' in self.processes else zero,
-                atomic.tbr_coeff(T) if 'tbr' in self.processes else zero)
+        s_eii, s_rr, s_tbr = self._flags
+        return (s_eii*atomic.eii_coeff(T) if s_eii else zero,
+                s_rr*atomic.rr_coeff(T) if s_rr else zero,
+                s_tbr*atomic.tbr_coeff(T) if s_tbr else zero)
 
     def _rr_power(self, n, T, rr):
         """Energy density rate carried off by radiative-recombination photons [keV/(cm^3 ns)]."""
