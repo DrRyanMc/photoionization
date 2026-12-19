@@ -24,20 +24,18 @@ def milne_tables(group_edges, sigma_pi):
 
 
 @njit(cache=True)
-def ground_capture(T, n, rr, pref, a, b, E, ag, agE, emission):
+def ground_capture(T, n, ne, rr, pref, a, b, E, ag, agE, emission):
     """
     For each cell: capped ground-capture coefficients ag [cm^3/ns], agE [keV cm^3/ns] (M, Z) and the
     isotropic emission rate density emission[g, i] = n_e sum_m n_{m+1} alpha_{g,m} [photons/(cm^3 ns)].
     Matches atomic.ground_recombination_spectrum (capped at rr) summed/contracted accordingly.
+    n : (M, >= Z+1) level densities, ground charge states first; ne : (M,) electron density.
     """
     M, Z = rr.shape
     G = E.size
     spec = np.empty(G)
     for i in range(M):
         Ti = T[i]
-        ne = 0.0
-        for m in range(Z + 1):
-            ne += m*n[i, m]
         for g in range(G):
             emission[g, i] = 0.0
         for m in range(Z):
@@ -63,7 +61,7 @@ def ground_capture(T, n, rr, pref, a, b, E, ag, agE, emission):
                 cap = rr[i, m]/total
             ag[i, m] = cap*total
             s_e = 0.0
-            weight = ne*n[i, m + 1]*cap
+            weight = ne[i]*n[i, m + 1]*cap
             for g in range(g_last + 1):
                 s_e += spec[g]*E[g]
                 emission[g, i] += weight*spec[g]

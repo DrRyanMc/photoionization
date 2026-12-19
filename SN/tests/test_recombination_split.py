@@ -172,7 +172,8 @@ def test_compiled_ground_capture_matches_reference(paper_flat_xs):
 
     ag, agE = np.zeros((M, atomic.Z)), np.zeros((M, atomic.Z))
     emission = np.empty((sigma_pi.shape[1], M))
-    recombination.ground_capture(T, n, atomic.rr_coeff(T), *solver._milne, group_energy, ag, agE, emission)
+    recombination.ground_capture(T, n, n @ np.arange(atomic.Z + 1.0), atomic.rr_coeff(T), *solver._milne,
+                                 group_energy, ag, agE, emission)
     for got, ref in ((ag, ag_ref), (agE, agE_ref), (emission, emission_ref)):
         np.testing.assert_allclose(got, ref, rtol=1e-10, atol=1e-12*np.abs(ref).max())
 

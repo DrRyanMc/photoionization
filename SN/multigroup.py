@@ -29,6 +29,23 @@ def make_group_edges(e_min, e_max, n_groups, spacing='linear'):
     raise ValueError("spacing must be 'linear' or 'log'")
 
 
+def insert_line_edges(edges, centers, core, outer, n_side):
+    """
+    Add edges at E0 +/- geomspace(core, outer, n_side) around each line centre E0 [keV] to resolve its profile
+    (one core group of half-width core, log-spaced wing groups out to outer). Existing edges within the
+    refined window are removed so that no sliver groups remain.
+    """
+    edges = np.asarray(edges, float)
+    offsets = np.geomspace(core, outer, n_side)
+    keep = np.ones(edges.size, bool)
+    new = []
+    for E0 in np.atleast_1d(centers):
+        keep &= np.abs(edges - E0) > outer
+        new.append(E0 - offsets)
+        new.append(E0 + offsets)
+    return np.unique(np.concatenate([edges[keep]] + new))
+
+
 def _number_integrand(x):
     """Integrand x^2/(e^x - 1) of the Planck photon-number spectrum."""
     if x < 1e-8:

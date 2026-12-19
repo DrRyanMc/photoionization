@@ -25,7 +25,7 @@ import numpy as np
 
 import Utils.Constants as Constants
 import Utils.CrossSectionFunctions as xsf
-from SN import atomic, kinetics, multigroup, quadrature
+from SN import atomic, excited, kinetics, multigroup, quadrature
 from SN.photoionization import PIFrontSolver
 
 DATA_DIR = Path(__file__).resolve().parents[2] / 'docs' / 'data'
@@ -154,10 +154,21 @@ def main():
     parser.add_argument('--collision-scale', type=float, default=1.0,
                         help='multiplies EII and TBR rates together (preserves detailed balance)')
     parser.add_argument('--t-end', type=float, default=3.0)
+    parser.add_argument('--excited', action='store_true', help='n=2 levels of He-/H-like N with transported lines')
+    parser.add_argument('--line-profile', choices=('voigt', 'flat'), default='voigt')
+    parser.add_argument('--line-subgroups', type=int, default=0,
+                        help='log-spaced groups per side resolving each line (0 = base grid only)')
+    parser.add_argument('--line-window-ev', type=float, default=35.0, help='half-width of the refined window')
+    parser.add_argument('--line-flat-width-ev', type=float, default=170.0)
+    parser.add_argument('--line-lorentz-ev', type=float, default=0.1, help='Lorentzian FWHM (natural + Stark)')
+    parser.add_argument('--line-ion-temp-ev', type=float, default=50.0, help='ion temperature for Doppler widths')
     parser.add_argument('--out', default='gray2019')
     args = parser.parse_args()
 
     group_edges = multigroup.make_group_edges(0.001, 5.0, args.groups, spacing='linear')
+    if args.excited and args.line_subgroups:
+        group_edges = multigroup.insert_line_edges(group_edges, excited.E_LINE, 1e-4, 1e-3*args.line_window_ev,
+                                                   args.line_subgroups)
     sigma_pi = multigroup.group_cross_sections(group_edges, xsf.Nitrogen())
     group_energy = 0.5*(group_edges[:-1] + group_edges[1:])
     T_peak = 1e-3*args.t_peak_ev
@@ -172,6 +183,9 @@ def main():
                    rate_scale=(cs, 1.0, cs), recombination=args.recombination,
                    excited_escape=args.excited_escape, line_escape=args.line_escape,
                    group_edges=group_edges, emission_sn=args.emission_sn)
+    if args.excited:
+        physics.update(excited=True, line_profile=args.line_profile, line_ion_temperature=1e-3*args.line_ion_temp_ev,
+                       line_lorentz_fwhm=1e-3*args.line_lorentz_ev, line_flat_width=1e-3*args.line_flat_width_ev)
 
     solver = PIFrontSolver(edges, sigma_pi, args.density, J, mu, w, dt=args.dt, tol=1e-8, **physics)
     U0 = np.sum(solver.U*solver.h)
@@ -183,11 +197,16 @@ def main():
           f"Newton per step: mean {np.mean(h['newton_iterations']):.1f}, max {max(h['newton_iterations'])}")
     absorbed = (np.sum(h['photons_in']) + np.sum(h['photons_emitted']) - np.sum(h['photons_out'])
                 - h['radiation_content'][-1])
-    print(f"photon balance: {(absorbed - np.sum(h['photoionizations']))/np.sum(h['photons_in']):.2e}")
+    print(f"photon balance: {(absorbed - np.sum(h['photoionizations']) - np.sum(h['photoexcitations']))/np.sum(h['photons_in']):.2e}")
+    if args.excited:
+        print(f"groups: {group_energy.size}; photoexcitations / photons in: "
+              f"{np.sum(h['photoexcitations'])/np.sum(h['photons_in']):.3e}")
     balance = (np.sum(h['energy_in']) - np.sum(h['energy_out']) - h['radiation_energy'][-1]
                - (h['material_energy'][-1] - U0) - np.sum(h['energy_rr']))
     print(f"energy balance: {balance/np.sum(h['energy_in']):.2e}")
 
+    n_exc = {t: snaps[t][0][:, atomic.Z + 1:] for t in output_times}
+    snaps = {t: (solver.charge_states(n), phi, T) for t, (n, phi, T) in snaps.items()}
     zbar = {t: kinetics.mean_charge(n) for t, (n, _, _) in snaps.items()}
     Te = {t: T for t, (_, _, T) in snaps.items()}
     TR = {t: radiation_temperature(phi, group_energy) for t, (_, phi, _) in snaps.items()}
@@ -212,6 +231,8 @@ def main():
              Te=np.array([Te[t] for t in output_times]),
              TR=np.array([TR[t] for t in output_times]),
              n=np.array([snaps[t][0] for t in output_times]),
+             n_exc=np.array([n_exc[t] for t in output_times]),
+             group_edges=group_edges,
              phi=np.array([snaps[t][1] for t in output_times]),
              source_t=source_t, source_T_keV=source_T_keV, args=json.dumps(vars(args)),
              alpha=np.array([ratios[t]['alpha'] for t in output_times]),

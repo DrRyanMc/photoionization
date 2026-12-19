@@ -16,11 +16,15 @@ Recombination energy (1.5 T + Eth per capture):
       excited level n (total - ground) emit a free-bound photon (1.5 T + Eth/n^2; escape fraction
       excited_escape) and cascade lines (Eth (1 - 1/n^2); escape fraction line_escape). Non-escaping
       energy is retained as heat (reabsorbed / collisionally de-excited).
+excited=True (needs 'split'): adds lumped n=2 levels of He-like and H-like N (SN.excited, states 8 and 9) with
+  photoionization from n=2, electron-impact excitation/ionization, three-body recombination into n=2, and the
+  He-alpha / Ly-alpha resonance lines absorbed from and re-emitted (complete redistribution) into the diffuse
+  S_N field over the group structure. Excited captures of He-/H-like ions populate n=2 instead of cascading.
 """
 import numpy as np
 
 import Utils.Constants as Constants
-from SN import atomic, kinetics, local_solve, quadrature, transport
+from SN import atomic, excited as exc, kinetics, level_solve, local_solve, quadrature, transport
 from SN import recombination as recomb_kernel
 
 PROCESSES = ('rr', 'eii', 'tbr')
@@ -32,6 +36,8 @@ class PIFrontSolver:
                  group_energy=None, Te0=1e-5, processes=(), n_init=None, rate_scale=(1.0, 1.0, 1.0),
                  recombination='escape', excited_escape=1.0, line_escape=None, excited_level=2,
                  group_edges=None, emission_sn=8,
+                 excited=False, line_profile='voigt', line_ion_temperature=0.05, line_lorentz_fwhm=1e-4,
+                 line_flat_width=None,
                  c=Constants.c, lumped=True,
                  tol=1e-10, max_iter=200, newton_tol=1e-11, newton_max=25):
         """
@@ -51,6 +57,9 @@ class PIFrontSolver:
         excited_level    : principal quantum number n of excited captures (hydrogenic binding Eth/n^2)
         group_edges      : (G+1,) photon group edges [keV] for the Milne recombination spectrum
         emission_sn      : Gauss-Legendre order for the diffuse (recombination) radiation field
+        excited          : add the n=2 levels of He-/H-like N ('split' only); n then has Z+3 columns
+        line_profile     : 'voigt' (line_ion_temperature [keV] Doppler, line_lorentz_fwhm [keV]) or 'flat'
+                           (uniform over line_flat_width [keV])
         """
         self.edges = np.asarray(edges, dtype=float)
         self.h = np.diff(self.edges)
@@ -88,10 +97,28 @@ class PIFrontSolver:
             self.psi_e = np.zeros((G, self.mu_e.size, M, 2))
             self._milne = recomb_kernel.milne_tables(self.group_edges, self.sigma_pi)
 
-        self.n = np.zeros((M, Z + 1))
+        self.excited = bool(excited)
+        L = Z + 1
+        self.B = atomic.B_CUM if self.energy else None
+        if self.excited:
+            if not self.split:
+                raise ValueError("excited=True needs recombination='split'.")
+            L = Z + 3
+            self.charge = np.concatenate((self.charge, exc.CHARGE))
+            self.B = np.concatenate((atomic.B_CUM, atomic.B_CUM[exc.LOWER] + exc.E_EXC))
+            self._network = level_solve.excited_network()
+            self.sigma_exc = exc.photoionization_cross_sections(self.group_edges)
+            self.line_P = exc.line_profile_fractions(self.group_edges, line_profile, line_ion_temperature,
+                                                     line_lorentz_fwhm, line_flat_width)
+            self.sigma_line = exc.line_cross_sections(self.group_edges, self.line_P)
+            self.A_line = exc.einstein_a()
+            self.E_line = self.line_P @ self.group_energy
+
+        self.n = np.zeros((M, L))
         self.n[:, 0] = n_atom
         if n_init is not None:
-            self.n[:] = n_init
+            self.n[:] = 0.0
+            self.n[:, :np.shape(n_init)[1]] = n_init
         self.n_atom = self.n.sum(axis=1)
         self.T = np.zeros(M) + Te0
         self.psi = np.zeros((G, self.mu.size, M, 2))
@@ -103,12 +130,29 @@ class PIFrontSolver:
             't', 'iterations', 'newton_iterations', 'photons_in', 'photons_out',
             'photons_absorbed', 'photoionizations', 'electrons_created', 'radiation_content',
             'energy_in', 'energy_out', 'energy_absorbed', 'energy_rr', 'radiation_energy',
-            'material_energy', 'photons_emitted', 'energy_emitted')}
+            'material_energy', 'photons_emitted', 'energy_emitted', 'photoexcitations')}
 
     # ---- material model -------------------------------------------------------------------
 
     def _material_energy(self, n, T):
-        return 1.5*(self.n_atom + n @ self.charge)*T + n @ atomic.B_CUM
+        return 1.5*(self.n_atom + n @ self.charge)*T + n @ self.B
+
+    def charge_states(self, n=None):
+        """(M, Z+1) charge-state densities, n=2 levels folded into their ground states."""
+        n = self.n if n is None else n
+        if not self.excited:
+            return n
+        folded = n[:, :atomic.Z + 1].copy()
+        folded[:, exc.LOWER] += n[:, exc.EXCITED]
+        return folded
+
+    def _opacity(self, n):
+        """(G, M) absorption coefficient [1/cm]."""
+        Z = self.sigma_pi.shape[0]
+        sigma = self.sigma_pi.T @ n[:, :Z].T
+        if self.excited:
+            sigma += self.sigma_exc.T @ n[:, exc.EXCITED].T + self.sigma_line.T @ n[:, exc.LOWER].T
+        return sigma
 
     def _coefficients(self, T):
         zero = np.zeros((T.size, self.sigma_pi.shape[0]))
@@ -169,6 +213,43 @@ class PIFrontSolver:
             raise RuntimeError(f"Local solve failed at t={self.t + self.dt:.4e} ns in cells {np.flatnonzero(~ok)}")
         return n_new, T_new, int(iters.max())
 
+    def _network_arrays(self, rates):
+        """Per-cell photo-rates a, decay rates c, photon energies erad (M, K) and absorbed energies (M, L)."""
+        I_pi, e_pi = rates['I_pi'], rates['e_pi']
+        M, Z = I_pi.shape
+        a = np.hstack((I_pi, rates['R_line'], rates['I_exc']))
+        c = np.zeros_like(a)
+        erad = np.zeros_like(a)
+        c[:, Z:Z + 2] = self.A_line
+        erad[:, Z:Z + 2] = self.E_line
+        eabs = np.zeros((M, Z + 3))
+        eabs[:, :Z] = e_pi
+        eabs[:, exc.LOWER] += rates['e_line']
+        eabs[:, exc.EXCITED] = rates['e_exc']
+        return a, c, erad, eabs
+
+    def _local_solve_levels(self, n, T, rates, ag, agE):
+        """Per-cell solve for the excited-level network (SN.level_solve)."""
+        a, c, erad, eabs = self._network_arrays(rates)
+        lo, hi, kind, idx = self._network
+        n_new, T_new, iters, ok = level_solve.solve_cells(
+            np.ascontiguousarray(n), np.ascontiguousarray(T), self.n, self.T, self.U, self.n_atom, self.charge,
+            self.B, lo, hi, kind, idx, True, a, c, erad, eabs, ag, agE, self._escape, self.dt, True,
+            self._flags, self.newton_tol, self.newton_max)
+        if not ok.all():
+            raise RuntimeError(f"Local solve failed at t={self.t + self.dt:.4e} ns in cells {np.flatnonzero(~ok)}")
+        return n_new, T_new, int(iters.max())
+
+    def _photo_rates(self, phi):
+        """Photoionization (and, with excited levels, photoexcitation) rates and absorbed energies per particle."""
+        E = self.group_energy
+        rates = {'I_pi': kinetics.photoionization_rates(self.sigma_pi, phi),
+                 'e_pi': kinetics.photoionization_rates(self.sigma_pi*E[None, :], phi) if self.energy else None}
+        if self.excited:
+            rates.update(I_exc=(self.sigma_exc @ phi).T, e_exc=((self.sigma_exc*E) @ phi).T,
+                         R_line=(self.sigma_line @ phi).T, e_line=((self.sigma_line*E) @ phi).T)
+        return rates
+
     # ---- time stepping --------------------------------------------------------------------
 
     def radiation_content(self):
@@ -181,13 +262,12 @@ class PIFrontSolver:
         J = np.broadcast_to(self.incident_current(t_new), (self.sigma_pi.shape[1],))
         psi_left = transport.isotropic_inflow(self.mu, self.w, J)
         inv_cdt = 1.0/(self.c*dt)
-        sigma_e = self.sigma_pi*self.group_energy[None, :] if self.energy else None
 
         n_k, T_k = self.n, self.T
         newton_total = 0
         psi_e, emission = None, None
         for it in range(1, self.max_iter + 1):
-            sigma = kinetics.absorption_coefficient(n_k, self.sigma_pi)
+            sigma = self._opacity(n_k)
             psi = transport.sweep(self.edges, self.mu, sigma, psi_left, psi_old=self.psi,
                                   inv_cdt=inv_cdt, lumped=self.lumped)
             phi = transport.cell_average(transport.scalar_flux(psi, self.w))
@@ -196,14 +276,19 @@ class PIFrontSolver:
             if self.split:
                 emission = np.empty_like(phi)
                 rr_k = self._flags[1]*atomic.rr_coeff(T_k)
-                recomb_kernel.ground_capture(T_k, n_k, rr_k, *self._milne, self.group_energy, ag, agE, emission)
+                recomb_kernel.ground_capture(T_k, n_k, n_k @ self.charge, rr_k, *self._milne, self.group_energy,
+                                             ag, agE, emission)
+                if self.excited:
+                    emission += self.line_P.T @ (n_k[:, exc.EXCITED]*self.A_line).T
                 q = (emission/np.sum(self.w_e))[:, None, :, None]
                 psi_e = transport.sweep(self.edges, self.mu_e, sigma, np.zeros((sigma.shape[0], self.mu_e.size)),
                                         q=q, psi_old=self.psi_e, inv_cdt=inv_cdt, lumped=self.lumped)
                 phi = phi + transport.cell_average(transport.scalar_flux(psi_e, self.w_e))
-            I_pi = kinetics.photoionization_rates(self.sigma_pi, phi)
-            e_pi = kinetics.photoionization_rates(sigma_e, phi) if self.energy else None
-            n_new, T_new, k = self._local_solve(n_k, T_k, I_pi, e_pi, ag, agE)
+            rates = self._photo_rates(phi)
+            if self.excited:
+                n_new, T_new, k = self._local_solve_levels(n_k, T_k, rates, ag, agE)
+            else:
+                n_new, T_new, k = self._local_solve(n_k, T_k, rates['I_pi'], rates['e_pi'], ag, agE)
             newton_total += k
             err = max(np.max(np.abs(n_new - n_k).sum(axis=1)/self.n_atom),
                       np.max(np.abs(T_new - T_k)/T_new))
@@ -213,7 +298,7 @@ class PIFrontSolver:
         else:
             raise RuntimeError(f"Coupling iteration did not converge at t={t_new:.4e} ns (err={err:.2e})")
 
-        self._record(t_new, it, newton_total, J, psi, psi_e, emission, sigma, phi, I_pi, n_k, T_k, ag, agE)
+        self._record(t_new, it, newton_total, J, psi, psi_e, emission, sigma, phi, rates, n_k, T_k, ag, agE)
         self.n, self.T, self.psi, self.phi, self.t = n_k, T_k, psi, phi, t_new
         if self.split:
             self.psi_e = psi_e
@@ -231,7 +316,7 @@ class PIFrontSolver:
         return (np.sum(w[pos]*mu[pos]*psi[:, pos, -1, 1], axis=1)
                 + np.sum(w[neg]*np.abs(mu[neg])*psi[:, neg, 0, 0], axis=1))
 
-    def _record(self, t_new, it, newton_total, J, psi, psi_e, emission, sigma, phi, I_pi, n_new, T_new, ag, agE):
+    def _record(self, t_new, it, newton_total, J, psi, psi_e, emission, sigma, phi, rates, n_new, T_new, ag, agE):
         dt = self.dt
         out_g = self._leakage(psi, self.mu, self.w)
         emitted_g = np.zeros_like(out_g)
@@ -247,17 +332,30 @@ class PIFrontSolver:
         hist['photons_out'].append(dt*out_g.sum())
         hist['photons_emitted'].append(dt*emitted_g.sum())
         hist['photons_absorbed'].append(dt*absorbed_g.sum())
-        hist['photoionizations'].append(dt*np.sum(self.h*np.sum(I_pi*n_new[:, :-1], axis=1)))
+        Z = self.sigma_pi.shape[0]
+        ionizations = np.sum(rates['I_pi']*n_new[:, :Z], axis=1)
+        excitations = np.zeros_like(ionizations)
+        if self.excited:
+            ionizations += np.sum(rates['I_exc']*n_new[:, exc.EXCITED], axis=1)
+            excitations = np.sum(rates['R_line']*n_new[:, exc.LOWER], axis=1)
+        hist['photoionizations'].append(dt*np.sum(self.h*ionizations))
+        hist['photoexcitations'].append(dt*np.sum(self.h*excitations))
         hist['electrons_created'].append(np.sum(self.h*((n_new - self.n) @ self.charge)))
         if self.energy:
             E = self.group_energy
-            _, rr, _ = self._coefficients(T_new)
-            # Gas loses ground-capture energy to the diffuse field and excited-capture energy to escape.
-            ground = (n_new @ self.charge)*np.sum(n_new[:, 1:]*agE, axis=1)
             hist['energy_in'].append(dt*np.sum(J*E))
             hist['energy_out'].append(dt*np.sum(out_g*E))
             hist['energy_emitted'].append(dt*np.sum(emitted_g*E))
             hist['energy_absorbed'].append(dt*np.sum(absorbed_g*E))
+            if self.excited:
+                lo, hi, kind, idx = self._network
+                escaping = level_solve.escaping_power(n_new, T_new, self.charge, lo, hi, kind, idx, True, ag, agE,
+                                                      self._escape, self._flags)
+                hist['energy_rr'].append(dt*np.sum(self.h*escaping))
+                return
+            _, rr, _ = self._coefficients(T_new)
+            # Gas loses ground-capture energy to the diffuse field and excited-capture energy to escape.
+            ground = (n_new @ self.charge)*np.sum(n_new[:, 1:]*agE, axis=1)
             hist['energy_rr'].append(dt*np.sum(self.h*(self._rr_power(n_new, T_new, rr, ag, agE) - ground)))
 
     def run(self, t_end, output_times=()):
