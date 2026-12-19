@@ -266,3 +266,29 @@ differences, coupled energy conservation.
   each exchange ≈7× more energy than photoheating supplies, so the plateau Te is sensitive to the
   electron-impact rate data and to physics we omit (e.g. continuum lowering, which shifts both rates);
   HELIOS's choices for these are not stated in the paper.
+
+## 9. What the literature says about HELIOS-CR
+
+Sources: MacFarlane, Golovkin & Woodruff, JQSRT 99, 381 (2006) (the HELIOS-CR model paper);
+Prism's HELIOS radiation-transport benchmark memo
+(prism-cs.com/Software/Helios/HELIOS_radiation_transport_benchmarks.pdf); LeFevre et al., Phys. Plasmas
+28, 093304 (2021) (same group, HELIOS-CR on nitrogen PI fronts); Gray et al., ApJ (2018) and Drake et al.,
+ApJ 833, 249 (2016) (the design studies Gray 2019 builds on).
+
+| Item | HELIOS-CR (source) | Our model / implication |
+|---|---|---|
+| Density | Gray 2018 and Drake 2016 state 10 atm = 5.0×10²⁰ N atoms/cm³. HELIOS cannot dissociate N₂, so LeFevre 2021 simulates atomic N and doubles the input pressure | Gray 2019 most likely used 5.0×10²⁰ (not 2.5×10²⁰); this makes our front lag (3.1 mm at 3 ns, §5) worse, not better |
+| Boundary source | Isotropic Planckian drive at T_R(t); T_R = (cE/4σ_SB)^{1/4} (benchmark memo) | Same as ours (σT⁴ inflow, same T_R definition) |
+| Radiation transport (CR mode) | Adaptive frequency grid resolving bound–bound profiles and bound–free edges; short characteristics (MacFarlane 2006; Gray Sec. II) | Lines are resolved, not group-smeared — consistent with our resolved-line runs (§6), rules out the 170 eV smear |
+| Atomic model | ATBASE, configuration-interaction HF; LeFevre's nominal N model: 1168 levels, n ≤ 10, term/fine-structure split, no autoionizing states | Many excited levels in every ion (we have n = 2 for He-/H-like only) → stepwise collisional ionization and excited-state photoabsorption in all ions |
+| Inner-shell photoionization | LeFevre 2021: that model "does not account for core electron photoionization of nitrogen ions with four or more electrons" | We include K-shell absorption for N I–N V; if Gray's "CR" model also omits it for N I–N IV, hard photons penetrate further in HELIOS (testable) |
+| Collisional rates | Distorted-wave excitation and ionization, complete collisional coupling of all levels | We use Voronov (ground) + van Regemorter/Lotz (n = 2) |
+| Continuum lowering | Occupation probability (Hummer–Mihalas) + More ionization-potential depression; "enhancement of ionization rates" | Not in our model |
+| Dielectronic recombination | Effective DR rates for low ions (Gray: suppressed at these densities) | Not in our model |
+| Energy equation | Separate Te, Ti equations (Eqs. 3–4) with C_v and internal energy from the EOS (SESAME, PROPACEOS, or ideal gas); radiation absorption/emission from the CR populations | We charge ionization energy per event from the populations. If HELIOS takes ionization energy from an (LTE) EOS table, its energy bookkeeping of non-LTE ionization differs from ours — to confirm with Prism/the authors |
+| Two-temperature | Optional; thermal conduction Spitzer, flux limited | We find Te ≈ Ti (§8) and conduction negligible (§5) |
+| Diagnostics | HELIOS outputs only boundary fluxes; Γ for α, β, γ is post-processed (Gray Eq. 16; LeFevre Eq. 3) | Confirms α, β, γ are not directly comparable (§7) |
+
+Testable next steps from this list: (1) drop K-shell photoabsorption for N I–N IV; (2) More-model
+ionization-potential depression; (3) excited levels for all ions (stepwise ionization); (4) an EOS-based
+energy equation as a sensitivity test.
