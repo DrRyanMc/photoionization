@@ -149,6 +149,8 @@ def main():
     parser.add_argument('--processes', default='rr,eii,tbr')
     parser.add_argument('--recombination', choices=('escape', 'split'), default='escape')
     parser.add_argument('--excited-escape', type=float, default=1.0)
+    parser.add_argument('--transport-free-bound', action='store_true',
+                        help='transport excited-capture free-bound photons (replaces --excited-escape)')
     parser.add_argument('--line-escape', type=float, default=None)
     parser.add_argument('--emission-sn', type=int, default=4, help='S_N order of the recombination field')
     parser.add_argument('--collision-scale', type=float, default=1.0,
@@ -182,6 +184,7 @@ def main():
                    processes=tuple(p for p in args.processes.split(',') if p),
                    rate_scale=(cs, 1.0, cs), recombination=args.recombination,
                    excited_escape=args.excited_escape, line_escape=args.line_escape,
+                   transport_free_bound=args.transport_free_bound,
                    group_edges=group_edges, emission_sn=args.emission_sn)
     if args.excited:
         physics.update(excited=True, line_profile=args.line_profile, line_ion_temperature=1e-3*args.line_ion_temp_ev,

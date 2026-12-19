@@ -271,6 +271,56 @@ def test_split_conservation(linear30_xs):
 
 
 # ---------------------------------------------------------------------------
+# Transported free-bound emission of excited captures (transport_free_bound=True).
+# ---------------------------------------------------------------------------
+def test_excited_capture_kernel():
+    """Photon count = excited captures, energy added to agE = emitted energy, Milne-Kramers mean energy."""
+    from scipy import special
+    from SN import recombination
+    rng = np.random.default_rng(2)
+    M, Z = 8, atomic.Z
+    edges = np.linspace(1e-3, 5.0, 20001)
+    E = 0.5*(edges[:-1] + edges[1:])
+    T = rng.uniform(0.01, 0.1, M)
+    n = rng.dirichlet(np.ones(Z + 1), size=M)*1e20
+    ne = n @ np.arange(Z + 1.0)
+    rr = atomic.rr_coeff(T)
+    ag = rng.uniform(0.2, 0.8, (M, Z))*rr
+    threshold = atomic.ETH/4
+    agE0 = rng.uniform(0.0, 0.05, (M, Z))*rr
+    agE = agE0.copy()
+    emission = np.zeros((E.size, M))
+    recombination.excited_capture(T, n, ne, rr, ag, threshold, edges, E, agE, emission)
+
+    captures = ne[:, None]*n[:, 1:]*(rr - ag)
+    np.testing.assert_allclose(emission.sum(axis=0), captures.sum(axis=1), rtol=1e-12)
+    np.testing.assert_allclose(emission.T @ E, np.sum(ne[:, None]*n[:, 1:]*(agE - agE0), axis=1), rtol=1e-12)
+    # Mean photon energy of exp(-(E-I)/T)/E above I: T/(e^x E1(x)), x = I/T.
+    x = threshold[None, :]/T[:, None]
+    mean_exact = T[:, None]/(np.exp(x)*special.exp1(x))
+    np.testing.assert_allclose((agE - agE0)/(rr - ag), mean_exact, rtol=2e-3)
+
+
+def test_transported_free_bound_conservation(linear30_xs):
+    edges_E, sigma_pi, group_energy, J = linear30_xs
+    edges = np.linspace(0.0, 0.02, 11)
+    solver = PIFrontSolver(edges, sigma_pi, 4.3e20, lambda t: J, *quadrature.beam(), dt=1e-4,
+                           group_energy=group_energy, processes=('rr', 'eii', 'tbr'), recombination='split',
+                           line_escape=0.0, transport_free_bound=True, group_edges=edges_E, emission_sn=4,
+                           tol=1e-10)
+    U0 = np.sum(solver.U*solver.h)
+    solver.run(5e-3)
+    h = solver.history
+    assert np.sum(h['energy_rr']) == pytest.approx(0.0, abs=1e-14*np.sum(h['energy_in']))
+    balance = (np.sum(h['energy_in']) - np.sum(h['energy_out']) - h['radiation_energy'][-1]
+               - (h['material_energy'][-1] - U0) - np.sum(h['energy_rr']))
+    assert abs(balance) <= 1e-8*np.sum(h['energy_in'])
+    photons = (np.sum(h['photons_in']) + np.sum(h['photons_emitted']) - np.sum(h['photons_out'])
+               - h['radiation_content'][-1] - np.sum(h['photoionizations']))
+    assert abs(photons) <= 1e-8*np.sum(h['photons_in'])
+
+
+# ---------------------------------------------------------------------------
 # 6. On-the-spot reabsorption: in an optically thick, uniform, source-free
 #    slab, ground-capture photons are reabsorbed nearby, so very little
 #    recombination energy escapes and interior cells stay hotter than 'escape'.

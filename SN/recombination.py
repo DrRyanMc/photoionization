@@ -66,3 +66,45 @@ def ground_capture(T, n, ne, rr, pref, a, b, E, ag, agE, emission):
                 s_e += spec[g]*E[g]
                 emission[g, i] += weight*spec[g]
             agE[i, m] = cap*s_e
+
+
+@njit(cache=True)
+def excited_capture(T, n, ne, rr, ag, threshold, edges, E, agE, emission):
+    """
+    Free-bound emission of captures into excited levels, exc = max(rr - ag, 0), added to emission[g, i]
+    [photons/(cm^3 ns)], with the photon energy per capture added to agE (so the gas loses exactly what is
+    emitted). Spectrum: Milne relation with a Kramers cross section above threshold[m] (binding energy of the
+    level), alpha(E) ~ exp(-(E - I)/T)/E, integrated exactly in the exponential with 1/E at mid-group.
+    """
+    M, Z = rr.shape
+    G = E.size
+    w = np.empty(G)
+    for i in range(M):
+        Ti = T[i]
+        for m in range(Z):
+            exc = rr[i, m] - ag[i, m]
+            if exc <= 0.0 or n[i, m + 1] == 0.0:
+                continue
+            I = threshold[m]
+            total = 0.0
+            g_last = -1
+            for g in range(G):
+                w[g] = 0.0
+                lo, hi = edges[g], edges[g + 1]
+                if hi <= I:
+                    continue
+                a = max(lo, I)
+                xa = (a - I)/Ti
+                if xa > _X_CUT:
+                    break
+                w[g] = -Ti*np.exp(-xa)*np.expm1(-(hi - a)/Ti)/(0.5*(a + hi))
+                total += w[g]
+                g_last = g
+            if total <= 0.0:
+                continue
+            weight = ne[i]*n[i, m + 1]*exc/total
+            s_e = 0.0
+            for g in range(g_last + 1):
+                s_e += w[g]*E[g]
+                emission[g, i] += weight*w[g]
+            agE[i, m] += exc*s_e/total

@@ -167,7 +167,8 @@ def line_grid():
     return edges, multigroup.group_cross_sections(edges, xsf.Nitrogen()), 0.5*(edges[:-1] + edges[1:])
 
 
-def test_excited_run_conserves_photons_and_energy(line_grid):
+@pytest.mark.parametrize('transport_fb', [False, True])
+def test_excited_run_conserves_photons_and_energy(line_grid, transport_fb):
     edges_E, sigma_pi, E = line_grid
     G = E.size
     J0 = multigroup.incident_group_current(edges_E, 0.1)
@@ -179,7 +180,7 @@ def test_excited_run_conserves_photons_and_energy(line_grid):
     solver = PIFrontSolver(edges, sigma_pi, 4.3e20, lambda t: J0, *quadrature.gauss_legendre(4), dt=2e-4,
                            group_energy=E, Te0=0.06, processes=('rr', 'eii', 'tbr'), n_init=n_init,
                            recombination='split', excited_escape=0.5, line_escape=0.0, group_edges=edges_E,
-                           emission_sn=4, excited=True, tol=1e-11)
+                           emission_sn=4, excited=True, transport_free_bound=transport_fb, tol=1e-11)
     U0 = np.sum(solver.U*solver.h)
     solver.run(0.02)
     h = solver.history

@@ -35,7 +35,7 @@ class PIFrontSolver:
     def __init__(self, edges, sigma_pi, n_atom, incident_current, mu, w, dt,
                  group_energy=None, Te0=1e-5, processes=(), n_init=None, rate_scale=(1.0, 1.0, 1.0),
                  recombination='escape', excited_escape=1.0, line_escape=None, excited_level=2,
-                 group_edges=None, emission_sn=8,
+                 group_edges=None, emission_sn=8, transport_free_bound=False,
                  excited=False, line_profile='voigt', line_ion_temperature=0.05, line_lorentz_fwhm=1e-4,
                  line_flat_width=None,
                  c=Constants.c, lumped=True,
@@ -57,6 +57,8 @@ class PIFrontSolver:
         excited_level    : principal quantum number n of excited captures (hydrogenic binding Eth/n^2)
         group_edges      : (G+1,) photon group edges [keV] for the Milne recombination spectrum
         emission_sn      : Gauss-Legendre order for the diffuse (recombination) radiation field
+        transport_free_bound : emit the excited-capture free-bound photons into the diffuse field (Milne-Kramers
+                           spectrum above the level's binding energy) instead of using excited_escape ('split')
         excited          : add the n=2 levels of He-/H-like N ('split' only); n then has Z+3 columns
         line_profile     : 'voigt' (line_ion_temperature [keV] Doppler, line_lorentz_fwhm [keV]) or 'flat'
                            (uniform over line_flat_width [keV])
@@ -90,7 +92,12 @@ class PIFrontSolver:
             raise ValueError("recombination='split' needs group_edges, group_energy and the 'rr' process.")
         self.excited_escape = float(excited_escape) if self.split else 1.0
         p_line = self.excited_escape if (line_escape is None or not self.split) else float(line_escape)
-        self._escape = np.array([self.excited_escape, p_line, 1.0/excited_level**2])
+        self.transport_fb = bool(transport_free_bound)
+        if self.transport_fb and not self.split:
+            raise ValueError("transport_free_bound needs recombination='split'.")
+        p_fb = 0.0 if self.transport_fb else self.excited_escape
+        self._escape = np.array([p_fb, p_line, 1.0/excited_level**2])
+        self._fb_threshold = atomic.ETH/excited_level**2
         self.group_edges = None if group_edges is None else np.asarray(group_edges, dtype=float)
         if self.split:
             self.mu_e, self.w_e = quadrature.gauss_legendre(emission_sn)
@@ -113,6 +120,8 @@ class PIFrontSolver:
             self.sigma_line = exc.line_cross_sections(self.group_edges, self.line_P)
             self.A_line = exc.einstein_a()
             self.E_line = self.line_P @ self.group_energy
+            self._fb_threshold = self._fb_threshold.copy()
+            self._fb_threshold[exc.LOWER] = exc.I2
 
         self.n = np.zeros((M, L))
         self.n[:, 0] = n_atom
@@ -278,6 +287,9 @@ class PIFrontSolver:
                 rr_k = self._flags[1]*atomic.rr_coeff(T_k)
                 recomb_kernel.ground_capture(T_k, n_k, n_k @ self.charge, rr_k, *self._milne, self.group_energy,
                                              ag, agE, emission)
+                if self.transport_fb:
+                    recomb_kernel.excited_capture(T_k, n_k, n_k @ self.charge, rr_k, ag, self._fb_threshold,
+                                                  self.group_edges, self.group_energy, agE, emission)
                 if self.excited:
                     emission += self.line_P.T @ (n_k[:, exc.EXCITED]*self.A_line).T
                 q = (emission/np.sum(self.w_e))[:, None, :, None]
