@@ -210,3 +210,58 @@ F_γ = 2.36×10²³ T_R³ cm⁻² s⁻¹ (Gray's/Drake's photon flux estimate).
   transitions, i.e. the gas is ionized beyond N VI. Ours remains mostly N VI (mean fractions at 3 ns:
   N VI 0.76 / N VII 0.19 / N VIII 0.04 at 2.5 atm), so HELIOS ionizes past the He-like shell far more
   readily at low density — consistent with the higher plateau Te in HELIOS (§5–6).
+
+## 8. Plateau energy budget, transported free-bound emission, two temperatures
+
+**Energy budget** (`python -m SN.benchmarks.energy_budget RUN.npz`; electron thermal power by process,
+N VI plateau x = 1–3 mm, ground-state `split` run at 4.3×10²⁰ cm⁻³, 3 ns, keV cm⁻³ ns⁻¹):
+photoelectron heating 5.2×10¹⁹, electron-impact ionization −3.5×10²⁰ and three-body recombination
++3.2×10²⁰ (nearly cancelling), and escaping free-bound emission of captures into excited levels
+5.5×10¹⁹ — larger than all photoionization heating. `excited_escape = 1` therefore dominated the plateau
+cooling, although at n_e ≈ 2×10²¹ cm⁻³ these 10–200 eV photons are mostly reabsorbed nearby.
+
+**Transported free-bound emission** (`transport_free_bound=True`, driver `--transport-free-bound`): the
+excited-capture photons are emitted into the diffuse S_N field with a Milne–Kramers spectrum
+α(E) ∝ e^{−(E−I)/T}/E above the binding energy I of the capturing level (Eth/n² with n = 2, or the
+actual I₂ for He-/H-like with `excited=True`); the gas loses exactly the emitted energy. This removes
+the last tunable escape fraction. Verified: photon count = excited captures and emitted energy =
+energy removed (round-off), mean photon energy = T/(e^x E₁(x)) to 0.2%, coupled photon and energy
+balance ≲10⁻⁸.
+
+**Two temperatures** (`two_temperature=True`, driver `--two-temperature`): ions at Ti (heat capacity
+1.5 N) exchange energy with electrons at the NRL Coulomb rate; the ion equation is eliminated exactly
+in the per-cell backward-Euler solve (energy conserved exactly; electron heat capacity floor 10⁻⁶ N for
+neutral cells). Motivation: ions equilibrate in 4–15 ps behind the front but 0.1–5 ns in the
+weakly ionized foot (⟨Z⟩ < 0.5). Verified: relaxation to the mixed temperature, Jacobian vs. finite
+differences, coupled energy conservation.
+
+**Results** (S8, 280 cells; balances ≲2×10⁻⁷; values at 3 ns unless noted):
+
+| Run | front 1/2/3 ns [mm] | Te at 0/1/2/3 mm [eV] | T_R at 0/1/2/3 mm [eV] |
+|---|---|---|---|
+| ground, free-bound escapes (§5) | 0.56 / 2.34 / 3.71 | 116 / 45 / 38 / 29 | 84 / 78 / 73 / 67 |
+| ground, free-bound transported | 0.57 / 2.50 / 4.16 | 123 / 51 / 44 / 36 | 87 / 82 / 79 / 75 |
+| ground, transported, two temperatures | 0.57 / 2.50 / 4.16 | 123 / 51 / 44 / 36 | 87 / 82 / 79 / 75 |
+| n = 2 levels, free-bound escapes (§6) | 0.55 / 2.19 / 3.41 | 86 / 47 / 38 / 24 | 85 / 75 / 70 / 61 |
+| n = 2 levels, free-bound transported | 0.56 / 2.34 / 3.80 | 89 / 52 / 44 / 33 | 88 / 79 / 75 / 70 |
+| 2.5×10²⁰, ground, free-bound escapes | 0.98 / 4.26 / 6.92 | 113 / 49 / 43 / 40 | 84 / 80 / 78 / 76 |
+| 2.5×10²⁰, ground, transported (± 2T) | 0.99 / 4.44 / >7 | 119 / 53 / 47 / 44 | 86 / 82 / 80 / 79 |
+| Gray Fig. 2 | ≈1.2 / 3.6 / 5.6 | 90 / ≈75 / ≈58 / 50 | 85 / 78 / 72 / 68 |
+
+- **Free-bound transport** raises the plateau Te by 5–7 eV and T_R by 4–7 eV and speeds the front by
+  ≈12% (3.71 → 4.16 mm; with n = 2 levels 3.41 → 3.80 mm). With it, the plateau budget at 3 ns is
+  photoelectron heating 4.0×10¹⁹ (including reabsorbed free-bound photons) against 5.5×10¹⁹ of local
+  free-bound emission. Best physical model (n = 2 levels + transported free-bound): Te(0) = 89 eV
+  (Gray 90), plateau T_R within 1–3 eV of Gray, front 3.8 mm (Gray 5.6), plateau Te 44–52 eV
+  (Gray 58–75).
+- **Two temperatures** change Te by ≤ 3 eV anywhere and the front not at all. Te − Ti reaches ≈2 eV
+  only where ⟨Z⟩ ≈ 0.01, where the energy content is negligible. The single-temperature model is
+  adequate for this problem.
+- **2.5 atm** still stays mostly He-like (N VI 0.76 / N VII 0.19 / N VIII 0.04 at 3 ns, with or without
+  either change), unlike Gray's.
+- **Remaining:** the plateau Te deficit (≈15–25 eV) and the front speed. With free-bound transport the
+  front at 2.5×10²⁰ overshoots Gray at 2 ns (4.4 vs 3.6 mm) while 4.3×10²⁰ lags (2.5 mm), so a density
+  near 3.5×10²⁰ would match. In our plateau electron-impact ionization and three-body recombination
+  each exchange ≈7× more energy than photoheating supplies, so the plateau Te is sensitive to the
+  electron-impact rate data and to physics we omit (e.g. continuum lowering, which shifts both rates);
+  HELIOS's choices for these are not stated in the paper.

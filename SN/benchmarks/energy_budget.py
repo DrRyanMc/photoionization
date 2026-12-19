@@ -8,7 +8,8 @@ Thermal power density [keV/(cm^3 ns)] = sum of
   tbr      : +n_e^2 n_{m+1} R3_m Eth_m
   rr_ground: n_e n_{m+1} (ag_m Eth_m - agE_m)       (ground captures: electron kinetic energy radiated)
   rr_exc   : n_e n_{m+1} exc_m [Eth_m - p_fb (1.5 T + Eth_m/n^2) - p_line Eth_m (1 - 1/n^2)]
-plus fb_escape = n_e n_{m+1} exc_m p_fb (1.5 T + Eth_m/n^2), the free-bound power that leaves the gas.
+plus fb_escape = n_e n_{m+1} exc_m p_fb (1.5 T + Eth_m/n^2), the free-bound power that leaves the gas
+(for transport_free_bound runs: the local free-bound emission, part of which is reabsorbed as pi_heat).
 
 Usage: python -m SN.benchmarks.energy_budget RUN.npz [RUN2.npz ...] [--x-range 1 3] [--times 2 3]
 """
@@ -67,6 +68,9 @@ def main():
             cache[G] = (edges, multigroup.group_cross_sections(edges, xsf.Nitrogen()))
         edges, sigma_pi = cache[G]
         p_fb = run_args.get('excited_escape', 1.0)
+        transported = run_args.get('transport_free_bound', False)
+        if transported:
+            p_fb = 1.0
         p_line = run_args.get('line_escape')
         p_line = p_fb if p_line is None else p_line
         x_mm = 10*d['x']
@@ -84,7 +88,8 @@ def main():
             print(f"  t={t:.1f} ns: Te={1e3*T[sel].mean():.1f} eV, Zbar={ne/n[sel].sum(1).mean():.2f}")
             print("    PI heating by stage N I..N VII: " + ' '.join(f"{v:.2e}" for v in pi))
             for key in ('eii', 'tbr', 'rr_ground', 'rr_exc', 'fb_escape'):
-                print(f"    {key:10s} {mean[key].sum():+.3e}")
+                label = 'fb_emitted' if (key == 'fb_escape' and transported) else key
+                print(f"    {label:10s} {mean[key].sum():+.3e}")
             print(f"    net thermal {total:+.3e}   (PI total {pi.sum():.3e})")
 
 
