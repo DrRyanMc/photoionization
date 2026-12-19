@@ -183,6 +183,21 @@ Conclusion: the numerics are verified; remaining differences from Fig. 10 come f
 physics/data inputs (collisional rates, source history, line emission, mesh) that the paper
 does not specify well enough to reproduce.
 
+**Numerical uncertainty of the benchmark runs** (`SN/benchmarks/convergence_study.py`, escape
+model, constant source, outputs 0.2–1 ns; relative L1 differences of ⟨Z⟩ and Te profiles
+against the finest run, and the shift of the ⟨Z⟩ = 2.5 point):
+
+| Discretization (production value vs. finest) | ⟨Z⟩ | Te | Front shift |
+|---|---|---|---|
+| Mesh: 400 vs. 800 cells (observed order ≈ 1.8–2.2) | 0.02–0.08% | 0.02–0.08% | ≈1 µm |
+| Time step: 1e-4 vs. 5e-5 ns (order ≈ 1.2–1.6) | ≈1e-5 | ≈3e-5 | < 0.1 µm |
+| Energy groups: 340 vs. 680 (1–5000 eV, linear) | 0.5–0.6% | 0.5–0.6% | ≤ 6 µm |
+| Angles, isotropic inflow: S8 vs. S16 | 0.2–0.3% | 0.4% | ≈4 µm |
+
+Energy groups dominate (≈0.5%); all are far below the digitization uncertainty and the
+model differences discussed above. Beam vs. isotropic S16 differ by 10–15% (beam front 0.17 mm
+deeper at 1 ns), which is a modelling choice, not a discretization error.
+
 **Ramped-source test.** Using the Fig. 5 forward-radiator $T_\text{eff}(t)$ history
 (`docs/data/henis2022_fig5_Teff.csv`, digitized) rescaled to a 100 eV peak
 (`--source-history ... --source-peak-ev 100`):
