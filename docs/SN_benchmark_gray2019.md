@@ -66,3 +66,32 @@ front energy-limited rather than photon-limited, as in our full-physics model.
    α_i = (n_{i+1}/n_i) n_e R_{i+1,i}/Γ_{i,i+1}, β_i = (n_i/n_{i+1}) σ_{i,i+1}/R_{i+1,i} + 1,
    γ_i = n_e σ_{i,i+1}/Γ_{i,i+1}, with R = radiative + n_e × three-body recombination.
 3. Front speed after the ramp vs. the energy-limited estimate.
+
+## 5. Results (density 4.3×10²⁰ cm⁻³, S8 inflow, 280 cells, 340 groups)
+
+Photon and energy balance close to ≲3×10⁻¹⁰ in all runs. `split` = ground-capture photons
+transported, excited-capture free-bound photons escape, cascade lines retained.
+
+| Run | x(⟨Z⟩=2.5) at 1 / 2 / 3 ns [mm] | Te(0), 3 ns | T_R(0), 3 ns | ⟨Z⟩(0), 3 ns |
+|---|---|---|---|---|
+| escape, 1× σT⁴ | 0.56 / 2.14 / 3.16 | 56 eV | 83 eV | 5.74 |
+| escape, 2× | 0.99 / 3.86 / 5.81 | 64 eV | 99 eV | 6.02 |
+| split, 1× | 0.56 / 2.33 / 3.71 | 116 eV | 84 eV | 6.09 |
+| split, 2× | 1.01 / 4.19 / 6.66 | 130 eV | 100 eV | 6.37 |
+| Gray Fig. 2 | ≈1.2 / 3.6 / 5.6 | ≈90 eV | ≈85 eV | ≈6.0 |
+
+- **Source normalization:** T_R(0) ≈ 84 eV at 1× matches the paper's ≈85 eV (2× gives 100 eV), so
+  HELIOS's radiation-temperature boundary corresponds to σ_SB T⁴; the energy excess in §3 is not a
+  2× boundary.
+- **Agreement:** ⟨Z⟩ plateau at N VI with ⟨Z⟩ ≈ 6 at the boundary; T_R at the boundary; with `split`,
+  Te at the boundary of order 100 eV.
+- **Differences:** our front is ≈1.5× slower at 1× (3.7 vs 5.6 mm at 3 ns); our T_R and Te fall
+  steeply at the front, while HELIOS radiation penetrates the whole cell (T_R ≈ 30 eV at 7 mm) and Te
+  ramps roughly linearly. Our α, β, γ at the N II–N V peaks are collisional-ionization dominated
+  (γ ≈ 10^0.7–10^2.2) where the paper reports γ ≈ 0.1; only N VI→N VII and N VII→N VIII have γ ≈ 0.15.
+  The paper's Γ is a post-processed estimate (Eq. 16: source-temperature Planck shape scaled by
+  the local T_R), which overestimates photoionization of low charge states where the real spectrum
+  is hardened, so γ is not strictly comparable.
+- **Density hypothesis:** 10 atm N₂ at 293 K is 2.5×10²⁰ molecules/cm³ (5.0×10²⁰ atoms). An
+  effective 2.5×10²⁰ nuclei/cm³ would speed the front ≈1.7× and bring the §3 energy ratio to ≈0.8 at
+  3 ns. Runs at 2.5×10²⁰ and 5.0×10²⁰ are in progress.
