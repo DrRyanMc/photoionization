@@ -37,7 +37,7 @@ class PIFrontSolver:
                  recombination='escape', excited_escape=1.0, line_escape=None, excited_level=2,
                  group_edges=None, emission_sn=8, transport_free_bound=False,
                  excited=False, line_profile='voigt', line_ion_temperature=0.05, line_lorentz_fwhm=1e-4,
-                 line_flat_width=None,
+                 line_flat_width=None, two_temperature=False,
                  c=Constants.c, lumped=True,
                  tol=1e-10, max_iter=200, newton_tol=1e-11, newton_max=25):
         """
@@ -62,6 +62,7 @@ class PIFrontSolver:
         excited          : add the n=2 levels of He-/H-like N ('split' only); n then has Z+3 columns
         line_profile     : 'voigt' (line_ion_temperature [keV] Doppler, line_lorentz_fwhm [keV]) or 'flat'
                            (uniform over line_flat_width [keV])
+        two_temperature  : separate ion temperature Ti (starts at Te0) coupled by Coulomb e-i exchange
         """
         self.edges = np.asarray(edges, dtype=float)
         self.h = np.diff(self.edges)
@@ -105,8 +106,13 @@ class PIFrontSolver:
             self._milne = recomb_kernel.milne_tables(self.group_edges, self.sigma_pi)
 
         self.excited = bool(excited)
+        self.two_t = bool(two_temperature)
+        if self.two_t and not self.energy:
+            raise ValueError("two_temperature needs group_energy (the energy equation).")
         L = Z + 1
         self.B = atomic.B_CUM if self.energy else None
+        if self.two_t:
+            self._network = level_solve.ground_network()
         if self.excited:
             if not self.split:
                 raise ValueError("excited=True needs recombination='split'.")
@@ -130,6 +136,7 @@ class PIFrontSolver:
             self.n[:, :np.shape(n_init)[1]] = n_init
         self.n_atom = self.n.sum(axis=1)
         self.T = np.zeros(M) + Te0
+        self.Ti = self.T.copy() if self.two_t else None
         self.psi = np.zeros((G, self.mu.size, M, 2))
         self.phi = np.zeros((G, M))
         self.t = 0.0
@@ -143,7 +150,11 @@ class PIFrontSolver:
 
     # ---- material model -------------------------------------------------------------------
 
-    def _material_energy(self, n, T):
+    def _material_energy(self, n, T, Ti=None):
+        """Thermal + ionization energy density; with two temperatures, ions at Ti (default self.Ti)."""
+        if self.two_t:
+            Ti = self.Ti if Ti is None else Ti
+            return 1.5*(n @ self.charge + level_solve.CE_FLOOR*self.n_atom)*T + 1.5*self.n_atom*Ti + n @ self.B
         return 1.5*(self.n_atom + n @ self.charge)*T + n @ self.B
 
     def charge_states(self, n=None):
@@ -226,6 +237,10 @@ class PIFrontSolver:
         """Per-cell photo-rates a, decay rates c, photon energies erad (M, K) and absorbed energies (M, L)."""
         I_pi, e_pi = rates['I_pi'], rates['e_pi']
         M, Z = I_pi.shape
+        if not self.excited:
+            eabs = np.zeros((M, Z + 1))
+            eabs[:, :Z] = e_pi
+            return I_pi, np.zeros_like(I_pi), np.zeros_like(I_pi), eabs
         a = np.hstack((I_pi, rates['R_line'], rates['I_exc']))
         c = np.zeros_like(a)
         erad = np.zeros_like(a)
@@ -238,13 +253,16 @@ class PIFrontSolver:
         return a, c, erad, eabs
 
     def _local_solve_levels(self, n, T, rates, ag, agE):
-        """Per-cell solve for the excited-level network (SN.level_solve)."""
+        """Per-cell solve for the level network (SN.level_solve): excited levels and/or two temperatures."""
         a, c, erad, eabs = self._network_arrays(rates)
         lo, hi, kind, idx = self._network
+        U_old, Ti_old = self.U, -np.ones(n.shape[0])
+        if self.two_t:
+            U_old, Ti_old = self.U - 1.5*self.n_atom*self.Ti, self.Ti
         n_new, T_new, iters, ok = level_solve.solve_cells(
-            np.ascontiguousarray(n), np.ascontiguousarray(T), self.n, self.T, self.U, self.n_atom, self.charge,
-            self.B, lo, hi, kind, idx, True, a, c, erad, eabs, ag, agE, self._escape, self.dt, True,
-            self._flags, self.newton_tol, self.newton_max)
+            np.ascontiguousarray(n), np.ascontiguousarray(T), self.n, self.T, U_old, self.n_atom, self.charge,
+            self.B, lo, hi, kind, idx, self.excited, a, c, erad, eabs, ag, agE, self._escape, self.dt, True,
+            Ti_old, self._flags, self.newton_tol, self.newton_max)
         if not ok.all():
             raise RuntimeError(f"Local solve failed at t={self.t + self.dt:.4e} ns in cells {np.flatnonzero(~ok)}")
         return n_new, T_new, int(iters.max())
@@ -297,7 +315,7 @@ class PIFrontSolver:
                                         q=q, psi_old=self.psi_e, inv_cdt=inv_cdt, lumped=self.lumped)
                 phi = phi + transport.cell_average(transport.scalar_flux(psi_e, self.w_e))
             rates = self._photo_rates(phi)
-            if self.excited:
+            if self.excited or self.two_t:
                 n_new, T_new, k = self._local_solve_levels(n_k, T_k, rates, ag, agE)
             else:
                 n_new, T_new, k = self._local_solve(n_k, T_k, rates['I_pi'], rates['e_pi'], ag, agE)
@@ -314,6 +332,8 @@ class PIFrontSolver:
         self.n, self.T, self.psi, self.phi, self.t = n_k, T_k, psi, phi, t_new
         if self.split:
             self.psi_e = psi_e
+        if self.two_t:
+            self.Ti = level_solve.ion_temperatures(n_k, self.charge, T_k, self.Ti, self.n_atom, dt)
         if self.energy:
             self.U = self._material_energy(n_k, T_k)
         self.history['radiation_content'].append(self.radiation_content())

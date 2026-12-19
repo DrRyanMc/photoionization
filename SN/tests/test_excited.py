@@ -80,8 +80,8 @@ def test_ground_network_matches_local_solve():
         level_solve.cell_coeffs(T, FLAGS, lo, kind, idx, False, ag, agE, f, b, d, e2, lam)
         F, J = np.empty(L + 1), np.empty((L + 1, L + 1))
         args = (n, T, inp['n_old'][i], inp['U_old'][i], inp['N'][i], q, B, lo, hi)
-        level_solve.cell_residual(*args, I, zeros, zeros, eabs, 1e-3, True, b, d, e2, lam, F)
-        level_solve.cell_jacobian(*args, kind, idx, False, I, zeros, zeros, eabs, ag, agE, f, 1e-3, True, FLAGS,
+        level_solve.cell_residual(*args, I, zeros, zeros, eabs, 1e-3, True, -1.0, b, d, e2, lam, F)
+        level_solve.cell_jacobian(*args, kind, idx, False, I, zeros, zeros, eabs, ag, agE, f, 1e-3, True, -1.0, FLAGS,
                                   b, d, e2, lam, F, J)
         np.testing.assert_allclose(F, F_ref, rtol=1e-12, atol=1e-14*np.abs(F_ref).max())
         np.testing.assert_allclose(J, J_ref, rtol=1e-9, atol=1e-12*np.abs(J_ref).max())
@@ -101,7 +101,8 @@ def _excited_setup(rng):
     return L, (lo, hi, kind, idx), inp, q, B, c, erad
 
 
-def test_excited_jacobian_matches_finite_difference():
+@pytest.mark.parametrize('Ti_old', [-1.0, 0.03])
+def test_excited_jacobian_matches_finite_difference(Ti_old):
     rng = np.random.default_rng(11)
     L, (lo, hi, kind, idx), inp, q, B, c, erad = _excited_setup(rng)
     K = lo.size
@@ -119,13 +120,13 @@ def test_excited_jacobian_matches_finite_difference():
             level_solve.cell_coeffs(T_, FLAGS, lo, kind, idx, True, ag, agE, f, b, d, e2, lam)
             F = np.empty(L + 1)
             level_solve.cell_residual(n_, T_, inp['n_old'][i], inp['U_old'][i], N, q, B, lo, hi, a, c, erad, eabs,
-                                      dt, True, b, d, e2, lam, F)
+                                      dt, True, Ti_old, b, d, e2, lam, F)
             return F, (b, d, e2, lam)
 
         F, coeffs = residual(n, T)
         J = np.empty((L + 1, L + 1))
         level_solve.cell_jacobian(n, T, inp['n_old'][i], inp['U_old'][i], N, q, B, lo, hi, kind, idx, True, a, c,
-                                  erad, eabs, ag, agE, f, dt, True, FLAGS, *coeffs, F, J)
+                                  erad, eabs, ag, agE, f, dt, True, Ti_old, FLAGS, *coeffs, F, J)
         J_fd = np.empty_like(J)
         dn = 1e-6*N
         for j in range(L):
@@ -150,7 +151,7 @@ def test_collisional_steady_state_is_lte():
     n[5:8] = N/3
     for _ in range(40):
         n, T_out, _, ok = level_solve.cell_solve(n, T, n, T, 0.0, N, q, B, lo, hi, kind, idx, True, zK, zK, erad,
-                                                 np.zeros(L), zZ, zZ, np.zeros(3), 1e3, False, flags, 1e-13, 50)
+                                                 np.zeros(L), zZ, zZ, np.zeros(3), 1e3, False, -1.0, flags, 1e-13, 50)
         assert ok
     ne = n @ q
     boltz = excited.G_EXC/excited.G_LOWER*np.exp(-excited.E_EXC/T)
@@ -199,3 +200,44 @@ def test_excited_run_conserves_photons_and_energy(line_grid, transport_fb):
     electrons = np.sum(solver.h*(solver.n @ solver.charge))
     np.testing.assert_allclose(np.sum(h['electrons_created']), electrons - np.sum(solver.h*5*n_init[:, 5]),
                                rtol=1e-10)
+
+
+def test_two_temperature_relaxation():
+    """Frozen kinetics, no radiation: Te and Ti relax to (n_e Te0 + N Ti0)/(n_e + N), conserving energy."""
+    G = 4
+    edges_E = np.linspace(0.001, 1.0, G + 1)
+    E = 0.5*(edges_E[:-1] + edges_E[1:])
+    n_init = np.zeros((1, atomic.Z + 1))
+    n_init[0, 5] = 4.3e20
+    solver = PIFrontSolver(np.array([0.0, 1e-3]), np.zeros((atomic.Z, G)), 4.3e20, lambda t: np.zeros(G),
+                           *quadrature.beam(), dt=1e-3, group_energy=E, Te0=0.05, n_init=n_init,
+                           two_temperature=True)
+    solver.Ti[:] = 0.005
+    solver.U = solver._material_energy(solver.n, solver.T)
+    U0 = solver.U.copy()
+    kappa = level_solve.exchange_coeff(solver.n[0], solver.charge, solver.T[0])
+    tau = 1.0/(kappa*(1/(1.5*5*4.3e20) + 1/(1.5*4.3e20)))  # ns, e-folding of Te - Ti
+    assert 1e-4 < tau < 0.1
+    solver.run(40*tau)
+    np.testing.assert_allclose(solver.U, U0, rtol=1e-9)
+    Ce = 5 + level_solve.CE_FLOOR
+    T_eq = (Ce*0.05 + 0.005)/(Ce + 1)
+    np.testing.assert_allclose([solver.T[0], solver.Ti[0]], T_eq, rtol=1e-6)
+
+
+def test_two_temperature_run_conserves_energy(line_grid):
+    edges_E, sigma_pi, E = line_grid
+    J0 = multigroup.incident_group_current(edges_E, 0.1)
+    M = 16
+    solver = PIFrontSolver(np.linspace(0.0, 0.04, M + 1), sigma_pi, 4.3e20, lambda t: J0, *quadrature.beam(),
+                           dt=2e-4, group_energy=E, Te0=1e-3, processes=('rr', 'eii', 'tbr'), recombination='split',
+                           line_escape=0.0, transport_free_bound=True, group_edges=edges_E, emission_sn=4,
+                           two_temperature=True, tol=1e-11)
+    U0 = np.sum(solver.U*solver.h)
+    solver.run(0.02)
+    h = solver.history
+    balance = (np.sum(h['energy_in']) - np.sum(h['energy_out']) - h['radiation_energy'][-1]
+               - (h['material_energy'][-1] - U0) - np.sum(h['energy_rr']))
+    assert abs(balance) < 1e-8*np.sum(h['energy_in'])
+    ionized = solver.n @ solver.charge > 0.5*solver.n_atom
+    assert ionized.any() and np.all(solver.Ti <= solver.T*(1 + 1e-9))

@@ -13,6 +13,9 @@ Energy (per cell): U = 1.5 (N + n_e) T + sum_s n_s B_s, with
     dU/dt = sum_s e_s n_s - sum_k n_hi (n_e Lam_k(T) + c_k Erad_k),
 e_s: absorbed photon energy per particle in level s, Lam_k: recombination energy leaving the gas per
 (n_e n_hi), Erad_k: photon energy per spontaneous decay (re-emitted into the transported field).
+Two-temperature option (Ti_old >= 0): U = 1.5 n_e T + sum_s n_s B_s is the electron energy and the ions
+(1.5 N Ti) exchange Q = kappa (T - Ti) with it (NRL Coulomb rate); the backward-Euler ion equation is
+eliminated exactly, Ti = (1.5 N Ti_old + dt kappa T)/(1.5 N + dt kappa). Ti_old < 0: single temperature.
 """
 import numpy as np
 from numba import njit
@@ -30,6 +33,43 @@ _K_PER_KEV = excited._K_PER_KEV
 _LOTZ = 1e-9*6.7e-7*excited._LOTZ_A/1e-14
 _SAHA_X = 2.0*excited.G_NEXT/excited.G_EXC
 _SAHA_C = 2.0*np.pi*atomic.Constants.me_keV/(atomic.Constants.h*atomic.Constants.c)**2
+# NRL nu_eq^{e|i} = 1.8e-19 sqrt(me mi) sum(Z^2 n) lnL/(mi Te)^1.5 [1/s], cgs masses, Te in eV; here per ns.
+_MI = 14.007*1.66054e-24
+_NU_EI = 1e-9*1.8e-19*np.sqrt(9.10938e-28*_MI)/_MI**1.5
+# Electron heat capacity floor 1.5 CE_FLOOR N keeps the energy equation solvable in neutral cells.
+CE_FLOOR = 1e-6
+
+
+@njit(cache=True)
+def exchange_coeff(n, q, T):
+    """Electron-ion energy exchange coefficient kappa = 1.5 n_e nu_eq^{e|i} [1/(cm^3 ns)]."""
+    ne = 0.0
+    z2 = 0.0
+    for s in range(n.size):
+        ne += q[s]*n[s]
+        z2 += q[s]*q[s]*n[s]
+    if ne <= 0.0:
+        return 0.0
+    T_ev = 1e3*T
+    lnL = max(2.0, 23.0 - np.log(np.sqrt(ne)*(z2/ne)*T_ev**-1.5))
+    return 1.5*ne*_NU_EI*z2*lnL/T_ev**1.5
+
+
+@njit(cache=True)
+def _exchange(n, q, T, Ti_old, N, dt):
+    """Implicit electron-to-ion power with the ion equation eliminated [keV/(cm^3 ns)]."""
+    kappa = exchange_coeff(n, q, T)
+    return kappa*1.5*N*(T - Ti_old)/(1.5*N + dt*kappa)
+
+
+@njit(cache=True)
+def ion_temperatures(n, q, T, Ti_old, N, dt):
+    """Backward-Euler ion temperature per cell given the new (n, T)."""
+    Ti = np.empty_like(T)
+    for i in range(T.size):
+        kappa = exchange_coeff(n[i], q, T[i])
+        Ti[i] = (1.5*N[i]*Ti_old[i] + dt*kappa*T[i])/(1.5*N[i] + dt*kappa)
+    return Ti
 
 
 def ground_network(Z=atomic.Z):
@@ -108,7 +148,7 @@ def cell_coeffs(T, flags, lo, kind, idx, route, ag, agE, f, b, d, e2, lam):
 
 
 @njit(cache=True)
-def cell_residual(n, T, n_old, U_old, N, q, B, lo, hi, a, c, erad, eabs, dt, energy, b, d, e2, lam, F):
+def cell_residual(n, T, n_old, U_old, N, q, B, lo, hi, a, c, erad, eabs, dt, energy, Ti_old, b, d, e2, lam, F):
     L = n.size
     ne = 0.0
     for s in range(L):
@@ -127,7 +167,11 @@ def cell_residual(n, T, n_old, U_old, N, q, B, lo, hi, a, c, erad, eabs, dt, ene
     if not energy:
         F[L] = 0.0
         return
-    U = 1.5*(N + ne)*T
+    if Ti_old >= 0.0:
+        U = 1.5*(ne + CE_FLOOR*N)*T
+        gain -= _exchange(n, q, T, Ti_old, N, dt)
+    else:
+        U = 1.5*(N + ne)*T
     for s in range(L):
         U += n[s]*B[s]
         gain += eabs[s]*n[s]
@@ -136,7 +180,7 @@ def cell_residual(n, T, n_old, U_old, N, q, B, lo, hi, a, c, erad, eabs, dt, ene
 
 @njit(cache=True)
 def cell_jacobian(n, T, n_old, U_old, N, q, B, lo, hi, kind, idx, route, a, c, erad, eabs, ag, agE, f,
-                  dt, energy, flags, b, d, e2, lam, F, J):
+                  dt, energy, Ti_old, flags, b, d, e2, lam, F, J):
     """Jacobian of cell_residual w.r.t. (n/N, T); F must hold the residual at (n, T)."""
     L = n.size
     ne = 0.0
@@ -167,19 +211,28 @@ def cell_jacobian(n, T, n_old, U_old, N, q, B, lo, hi, kind, idx, route, a, c, e
         return
     for j in range(L):
         J[L, j] += (1.5*q[j]*T + B[j] - dt*eabs[j])/1.5 + dne[L]*q[j]
+    if Ti_old >= 0.0:
+        Q0 = _exchange(n, q, T, Ti_old, N, dt)
+        dn = 1e-7*N
+        n_p = n.copy()
+        for j in range(L):
+            n_p[j] = n[j] + dn
+            J[L, j] += dt*(_exchange(n_p, q, T, Ti_old, N, dt) - Q0)/dn/1.5
+            n_p[j] = n[j]
     dT = 1e-7*T
     K = lo.size
     b2, d2, e22, lam2 = np.empty(K), np.empty(K), np.empty(K), np.empty(K)
     cell_coeffs(T + dT, flags, lo, kind, idx, route, ag, agE, f, b2, d2, e22, lam2)
     F2 = np.empty_like(F)
-    cell_residual(n, T + dT, n_old, U_old, N, q, B, lo, hi, a, c, erad, eabs, dt, energy, b2, d2, e22, lam2, F2)
+    cell_residual(n, T + dT, n_old, U_old, N, q, B, lo, hi, a, c, erad, eabs, dt, energy, Ti_old,
+                  b2, d2, e22, lam2, F2)
     for i in range(L + 1):
         J[i, L] = (F2[i] - F[i])/dT
 
 
 @njit(cache=True)
 def cell_newton(n0, T0, n_old, U_old, N, q, B, lo, hi, kind, idx, route, a, c, erad, eabs, ag, agE, f,
-                dt, energy, flags, tol, max_iter):
+                dt, energy, Ti_old, flags, tol, max_iter):
     """Returns (n, T, iterations, converged)."""
     L, K = n0.size, lo.size
     n = n0.copy()
@@ -190,7 +243,7 @@ def cell_newton(n0, T0, n_old, U_old, N, q, B, lo, hi, kind, idx, route, a, c, e
     prev_step = np.inf
     for it in range(1, max_iter + 1):
         cell_coeffs(T, flags, lo, kind, idx, route, ag, agE, f, b, d, e2, lam)
-        cell_residual(n, T, n_old, U_old, N, q, B, lo, hi, a, c, erad, eabs, dt, energy, b, d, e2, lam, F)
+        cell_residual(n, T, n_old, U_old, N, q, B, lo, hi, a, c, erad, eabs, dt, energy, Ti_old, b, d, e2, lam, F)
         res = abs(F[L])/T
         for s in range(L):
             res = max(res, abs(F[s]))
@@ -199,7 +252,7 @@ def cell_newton(n0, T0, n_old, U_old, N, q, B, lo, hi, kind, idx, route, a, c, e
         if res < tol:
             return n, T, it - 1, True
         cell_jacobian(n, T, n_old, U_old, N, q, B, lo, hi, kind, idx, route, a, c, erad, eabs, ag, agE, f,
-                      dt, energy, flags, b, d, e2, lam, F, J)
+                      dt, energy, Ti_old, flags, b, d, e2, lam, F, J)
         dx = -np.linalg.solve(J, F)
         step = 0.0
         total = 0.0
@@ -220,10 +273,10 @@ def cell_newton(n0, T0, n_old, U_old, N, q, B, lo, hi, kind, idx, route, a, c, e
 
 @njit(cache=True)
 def cell_solve(n_guess, T_guess, n_old, T_old, U_old, N, q, B, lo, hi, kind, idx, route, a, c, erad, eabs,
-               ag, agE, f, dt, energy, flags, tol, max_iter):
+               ag, agE, f, dt, energy, Ti_old, flags, tol, max_iter):
     """Newton from the guess; on failure, continuation in dt from the old state."""
     n, T, total, ok = cell_newton(n_guess, T_guess, n_old, U_old, N, q, B, lo, hi, kind, idx, route, a, c,
-                                  erad, eabs, ag, agE, f, dt, energy, flags, tol, max_iter)
+                                  erad, eabs, ag, agE, f, dt, energy, Ti_old, flags, tol, max_iter)
     if ok:
         return n, T, total, True
     theta, dtheta = 0.0, 0.125
@@ -231,7 +284,8 @@ def cell_solve(n_guess, T_guess, n_old, T_old, U_old, N, q, B, lo, hi, kind, idx
     while theta < 1.0:
         step = min(dtheta, 1.0 - theta)
         n_try, T_try, k, ok = cell_newton(n_c, T_c, n_old, U_old, N, q, B, lo, hi, kind, idx, route, a, c,
-                                          erad, eabs, ag, agE, f, (theta + step)*dt, energy, flags, tol, max_iter)
+                                          erad, eabs, ag, agE, f, (theta + step)*dt, energy, Ti_old, flags,
+                                          tol, max_iter)
         total += k
         if ok:
             theta += step
@@ -246,8 +300,8 @@ def cell_solve(n_guess, T_guess, n_old, T_old, U_old, N, q, B, lo, hi, kind, idx
 
 @njit(cache=True)
 def solve_cells(n_guess, T_guess, n_old, T_old, U_old, N, q, B, lo, hi, kind, idx, route, a, c, erad, eabs,
-                ag, agE, f, dt, energy, flags, tol, max_iter):
-    """Per-cell arrays: a (M, K), c (M, K), erad (M, K), eabs (M, L), ag/agE (M, Z)."""
+                ag, agE, f, dt, energy, Ti_old, flags, tol, max_iter):
+    """Per-cell arrays: a (M, K), c (M, K), erad (M, K), eabs (M, L), ag/agE (M, Z), Ti_old (M,)."""
     M = n_guess.shape[0]
     n_new = np.empty_like(n_guess)
     T_new = np.empty(M)
@@ -256,7 +310,7 @@ def solve_cells(n_guess, T_guess, n_old, T_old, U_old, N, q, B, lo, hi, kind, id
     for i in range(M):
         n_i, T_i, k, ok_i = cell_solve(n_guess[i], T_guess[i], n_old[i], T_old[i], U_old[i], N[i], q, B,
                                        lo, hi, kind, idx, route, a[i], c[i], erad[i], eabs[i], ag[i], agE[i],
-                                       f, dt, energy, flags, tol, max_iter)
+                                       f, dt, energy, Ti_old[i], flags, tol, max_iter)
         n_new[i] = n_i
         T_new[i] = T_i
         iters[i] = k

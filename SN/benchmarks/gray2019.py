@@ -151,6 +151,7 @@ def main():
     parser.add_argument('--excited-escape', type=float, default=1.0)
     parser.add_argument('--transport-free-bound', action='store_true',
                         help='transport excited-capture free-bound photons (replaces --excited-escape)')
+    parser.add_argument('--two-temperature', action='store_true', help='separate ion temperature')
     parser.add_argument('--line-escape', type=float, default=None)
     parser.add_argument('--emission-sn', type=int, default=4, help='S_N order of the recombination field')
     parser.add_argument('--collision-scale', type=float, default=1.0,
@@ -184,7 +185,7 @@ def main():
                    processes=tuple(p for p in args.processes.split(',') if p),
                    rate_scale=(cs, 1.0, cs), recombination=args.recombination,
                    excited_escape=args.excited_escape, line_escape=args.line_escape,
-                   transport_free_bound=args.transport_free_bound,
+                   transport_free_bound=args.transport_free_bound, two_temperature=args.two_temperature,
                    group_edges=group_edges, emission_sn=args.emission_sn)
     if args.excited:
         physics.update(excited=True, line_profile=args.line_profile, line_ion_temperature=1e-3*args.line_ion_temp_ev,
@@ -193,7 +194,15 @@ def main():
     solver = PIFrontSolver(edges, sigma_pi, args.density, J, mu, w, dt=args.dt, tol=1e-8, **physics)
     U0 = np.sum(solver.U*solver.h)
     output_times = tuple(t for t in OUTPUT_TIMES if t <= args.t_end + 1e-9)
-    snaps = solver.run(args.t_end, output_times)
+    Ti_snap = {}
+    if args.two_temperature:
+        snaps = {}
+        for t in output_times:
+            snaps.update(solver.run(t, (t,)))
+            Ti_snap[t] = solver.Ti.copy()
+        solver.run(args.t_end)
+    else:
+        snaps = solver.run(args.t_end, output_times)
 
     h = solver.history
     print(f"iterations per step: mean {np.mean(h['iterations']):.2f}, max {max(h['iterations'])}; "
@@ -235,6 +244,7 @@ def main():
              TR=np.array([TR[t] for t in output_times]),
              n=np.array([snaps[t][0] for t in output_times]),
              n_exc=np.array([n_exc[t] for t in output_times]),
+             Ti=np.array([Ti_snap.get(t, Te[t]) for t in output_times]),
              group_edges=group_edges,
              phi=np.array([snaps[t][1] for t in output_times]),
              source_t=source_t, source_T_keV=source_T_keV, args=json.dumps(vars(args)),
