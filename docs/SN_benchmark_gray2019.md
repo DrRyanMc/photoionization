@@ -244,6 +244,7 @@ differences, coupled energy conservation.
 | ground, transported, two temperatures | 0.57 / 2.50 / 4.16 | 123 / 51 / 44 / 36 | 87 / 82 / 79 / 75 |
 | n = 2 levels, free-bound escapes (§6) | 0.55 / 2.19 / 3.41 | 86 / 47 / 38 / 24 | 85 / 75 / 70 / 61 |
 | n = 2 levels, free-bound transported | 0.56 / 2.34 / 3.80 | 89 / 52 / 44 / 33 | 88 / 79 / 75 / 70 |
+| n = 2 levels, transported, two temperatures | 0.56 / 2.34 / 3.81 | 89 / 52 / 44 / 33 | 88 / 79 / 75 / 70 |
 | 2.5×10²⁰, ground, free-bound escapes | 0.98 / 4.26 / 6.92 | 113 / 49 / 43 / 40 | 84 / 80 / 78 / 76 |
 | 2.5×10²⁰, ground, transported (± 2T) | 0.99 / 4.44 / >7 | 119 / 53 / 47 / 44 | 86 / 82 / 80 / 79 |
 | Gray Fig. 2 | ≈1.2 / 3.6 / 5.6 | 90 / ≈75 / ≈58 / 50 | 85 / 78 / 72 / 68 |
