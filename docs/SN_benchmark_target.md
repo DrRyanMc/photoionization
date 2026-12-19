@@ -110,16 +110,30 @@ $\sigma_{SB}T^4$ for this benchmark.
    - *beam mode*: single direction $\mu=1$ carrying current $F$ (matches the paper);
    - *isotropic mode*: Lambertian inflow on a Gauss–Legendre $S_N$ set.
 
-## 5. Approximate target features (read by eye from Fig. 10; to be digitized)
+## 5. Digitized target data
 
-- At 1 ns: $T_e(0)\approx 120$ eV, $\langle Z\rangle(0)\approx 5$.
-- Heating and ionization confined to $x \lesssim 0.15$–$0.2$ cm at 1 ns; essentially no
-  change beyond ~0.3 cm.
-- Profiles steepen and the front advances monotonically from 0.2 to 1 ns, consistent with
-  the kinematic estimate in §3.
+`docs/data/henis2022_fig10_Te.csv` and `docs/data/henis2022_fig10_Z.csv` (columns
+`t_ns, x_cm, value`), digitized by eye from the PDF page render. Uncertainty roughly
+±0.01 cm in x, ±10 eV in Te, ±0.3 in ⟨Z⟩. The 0.2–0.6 ns curves are nearly vertical within
+0.02 cm of the source and are only coarsely resolved.
 
-**TODO:** digitize Fig. 10 curves into `docs/data/henis2022_fig10_{Te,Z}.csv`
-(columns: `t_ns, x_cm, value`).
+Main features at 1 ns: $T_e(0)\approx 120$ eV, $\langle Z\rangle(0)\approx 5$, ionization
+falls roughly linearly to zero by $x\approx 0.15$ cm.
+
+**Photon-count check of the digitized curves.** Free electrons per area
+$n_0\int\langle Z\rangle dx$ divided by photons delivered by a constant $\sigma_{SB}T^4$
+source ($2.38\times10^{20}$ cm⁻² ns⁻¹):
+
+| t (ns) | 0.2 | 0.4 | 0.6 | 0.8 | 1.0 |
+|---|---|---|---|---|---|
+| electrons / photons | 0.01 | 0.06 | 0.15 | 0.67 | 0.71 |
+
+With photoionization as the only ionization source each absorbed photon frees at least one
+electron, and recombination at these temperatures cannot remove 85–99 % of them, so the
+early-time curves are inconsistent with a constant 100 eV, $\sigma_{SB}T^4$ drive. Likely
+explanations: a source that ramps up over the first ~0.7 ns (e.g. the Fig. 5 effective
+temperature history), or a different normalization. The 0.8–1.0 ns curves are consistent
+with a constant drive.
 
 ## 6. Acceptance criteria
 
@@ -136,3 +150,35 @@ so agreement is judged semi-quantitatively:
 
 Correctness of the SN solver itself is established separately by the verification suite
 (analytic, manufactured-solution, and conservation tests), not by this benchmark.
+
+## 7. Results (Dec 2026, branch `sn-deterministic`)
+
+**Code-to-code (tight criterion): passed.** `SN/benchmarks/salzmann_reference.py` is an
+independent implementation of the paper's Sec. 2.2 algorithm (quasi-static beam attenuation,
+explicit material update) with the same atomic data. Physics: photoionization + RR + Te.
+On the full Fig. 10 problem (340 groups, 400 cells, dt = 1e-4 ns, beam, c → ∞) the SN solver
+agrees to relative L1 differences of 0.07–0.37 % in ⟨Z⟩ and 0.08–0.22 % in Te over 0.2–1 ns
+(`SN/benchmarks/compare_salzmann.py`), and the difference converges at rate ≈1.5 under
+refinement (`SN/tests/test_salzmann_reference.py`).
+
+**Vs. the paper (loose criterion): not met with the full model.** At 1 ns:
+
+| Model (beam, 340 groups) | Te(0) [eV] | ⟨Z⟩(0) | x(⟨Z⟩=2.5) [cm] |
+|---|---|---|---|
+| Photoionization only | – | 6.20 | 0.099 |
+| + RR + Te (no EII/TBR) | 86 (≈115 peak) | 5.64 | 0.094 |
+| + EII + TBR, rates × 0.001 | 79 | 5.61 | 0.141 |
+| + EII + TBR, rates × 0.01 | 60 | 5.54 | 0.181 |
+| + EII + TBR, rates × 0.1–3 | 43–46 | 5.46–5.48 | 0.204–0.209 |
+| Paper Fig. 10 (digitized) | ≈120 | ≈5.0 | ≈0.08 |
+
+- With Voronov EII the front is energy-limited (≈0.23 cm/ns estimated from delivered energy /
+  (ionization + thermal cost per atom)) and insensitive to the collision rate within ×0.1–3.
+- The paper's 0.8–1.0 ns curves are closest to the model *without* collisional ionization,
+  except that the paper's ⟨Z⟩ falls roughly linearly instead of showing a plateau and sharp
+  drop. Coarse layers in the paper's mesh (§4 item 1) would smear the front this way.
+- The 0.2–0.6 ns paper curves are inconsistent with a constant drive (§5).
+
+Conclusion: the numerics are verified; remaining differences from Fig. 10 come from the
+physics/data inputs (collisional rates, source history, line emission, mesh) that the paper
+does not specify well enough to reproduce.
