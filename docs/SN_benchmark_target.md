@@ -182,3 +182,20 @@ refinement (`SN/tests/test_salzmann_reference.py`).
 Conclusion: the numerics are verified; remaining differences from Fig. 10 come from the
 physics/data inputs (collisional rates, source history, line emission, mesh) that the paper
 does not specify well enough to reproduce.
+
+**Ramped-source test.** Using the Fig. 5 forward-radiator $T_\text{eff}(t)$ history
+(`docs/data/henis2022_fig5_Teff.csv`, digitized) rescaled to a 100 eV peak
+(`--source-history ... --source-peak-ev 100`):
+
+| t (ns) | 0.2 | 0.4 | 0.6 | 0.8 | 1.0 |
+|---|---|---|---|---|---|
+| ⟨Z⟩(0), full physics | 2.66 | 4.50 | 5.02 | 5.21 | 5.33 |
+| ⟨Z⟩(0), no EII/TBR | 1.85 | 4.31 | 5.05 | 5.25 | 5.38 |
+| ⟨Z⟩(0), paper | ≈0.3 | ≈2.5 | ≈4.0 | ≈4.8 | ≈5.0 |
+| x(⟨Z⟩=2.5) [cm], full physics | 0.004 | 0.019 | 0.054 | 0.091 | 0.126 |
+| x(⟨Z⟩=2.5) [cm], paper | – | ≈0.00 | ≈0.01 | ≈0.06 | ≈0.08 |
+
+A rising source reproduces the paper's slow early ionization much better than a constant
+one (full physics, front 0.126 cm vs ≈0.08 cm at 1 ns), supporting the explanation in §5.
+It does not fix the temperature: $T_e(0)$ is 37 eV (full physics) and 51 eV (no EII/TBR,
+which peaks at ≈110 eV at the front rather than at the source) vs ≈120 eV in the paper.

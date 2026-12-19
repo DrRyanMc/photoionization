@@ -10,6 +10,11 @@ Smoke-test only with a short run, e.g. --t-end 0.02 --cells 100; the full 1 ns, 
 case is expensive and not meant to be run casually.
 """
 import argparse
+import os
+
+# Threaded BLAS slows the small per-step matrix products; set before numpy loads.
+for _var in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS'):
+    os.environ.setdefault(_var, '1')
 
 import matplotlib
 

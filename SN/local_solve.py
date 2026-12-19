@@ -8,7 +8,7 @@ Newton with an analytic n-Jacobian and a finite-difference T column; if Newton f
 same equation is solved by continuation in dt (theta*dt, theta -> 1).
 """
 import numpy as np
-from numba import njit, prange
+from numba import njit
 
 import Utils.Constants as Constants
 from SN import atomic
@@ -172,14 +172,14 @@ def cell_solve(n_guess, T_guess, n_old, T_old, U_old, N, I, e, dt, energy, flags
     return n_c, T_c, total, True
 
 
-@njit(cache=True, parallel=True)
+@njit(cache=True)
 def solve_cells(n_guess, T_guess, n_old, T_old, U_old, N, I, e, dt, energy, flags, tol, max_iter):
     M = n_guess.shape[0]
     n_new = np.empty_like(n_guess)
     T_new = np.empty(M)
     iters = np.zeros(M, dtype=np.int64)
     ok = np.ones(M, dtype=np.bool_)
-    for i in prange(M):
+    for i in range(M):
         n_i, T_i, k, ok_i = cell_solve(n_guess[i], T_guess[i], n_old[i], T_old[i], U_old[i], N[i],
                                        I[i], e[i], dt, energy, flags, tol, max_iter)
         n_new[i] = n_i

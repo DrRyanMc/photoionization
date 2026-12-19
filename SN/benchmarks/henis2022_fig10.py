@@ -6,6 +6,11 @@ Usage: python -m SN.benchmarks.henis2022_fig10 [--physics pi|full] [--isotropic 
            [--source-history PATH] [--source-peak-ev EV]
 """
 import argparse
+import os
+
+# Threaded BLAS slows the small per-step matrix products (measured 28 vs 21 ms/step); set before numpy loads.
+for _var in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS'):
+    os.environ.setdefault(_var, '1')
 
 import matplotlib.pyplot as plt
 import numpy as np
