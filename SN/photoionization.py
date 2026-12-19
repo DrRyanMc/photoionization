@@ -12,9 +12,10 @@ Material energy per volume: U = 1.5 (n_atom + n_e) T + sum_m n_m B_m (thermal + 
 Recombination energy (1.5 T + Eth per capture):
   recombination='escape' (paper): all of it leaves the system.
   recombination='split': captures into the ground state (Milne relation, atomic.ground_recombination_spectrum)
-      emit photons that are transported in a diffuse S_N field and may be reabsorbed; for captures into
-      excited states (total - ground) a fraction excited_escape of the energy leaves and the rest is
-      retained as heat (trapped cascade lines / collisional de-excitation).
+      emit photons that are transported in a diffuse S_N field and may be reabsorbed. Captures into an
+      excited level n (total - ground) emit a free-bound photon (1.5 T + Eth/n^2; escape fraction
+      excited_escape) and cascade lines (Eth (1 - 1/n^2); escape fraction line_escape). Non-escaping
+      energy is retained as heat (reabsorbed / collisionally de-excited).
 """
 import numpy as np
 
@@ -28,7 +29,8 @@ RECOMBINATION_MODELS = ('escape', 'split')
 class PIFrontSolver:
     def __init__(self, edges, sigma_pi, n_atom, incident_current, mu, w, dt,
                  group_energy=None, Te0=1e-5, processes=(), n_init=None, rate_scale=(1.0, 1.0, 1.0),
-                 recombination='escape', excited_escape=1.0, group_edges=None, emission_sn=8,
+                 recombination='escape', excited_escape=1.0, line_escape=None, excited_level=2,
+                 group_edges=None, emission_sn=8,
                  c=Constants.c, lumped=True,
                  tol=1e-10, max_iter=200, newton_tol=1e-11, newton_max=25):
         """
@@ -43,7 +45,9 @@ class PIFrontSolver:
         n_init           : (M, Z+1) initial charge-state densities; overrides n_atom
         rate_scale       : multipliers on the (eii, rr, tbr) rate coefficients (sensitivity studies)
         recombination    : 'escape' or 'split' (see module docstring); 'split' needs group_edges and 'rr'
-        excited_escape   : fraction of excited-capture recombination energy that leaves the gas ('split')
+        excited_escape   : escape fraction of the excited-capture free-bound photon energy ('split')
+        line_escape      : escape fraction of the cascade-line energy ('split'; default = excited_escape)
+        excited_level    : principal quantum number n of excited captures (hydrogenic binding Eth/n^2)
         group_edges      : (G+1,) photon group edges [keV] for the Milne recombination spectrum
         emission_sn      : Gauss-Legendre order for the diffuse (recombination) radiation field
         """
@@ -75,6 +79,8 @@ class PIFrontSolver:
         if self.split and (group_edges is None or not self.energy or 'rr' not in self.processes):
             raise ValueError("recombination='split' needs group_edges, group_energy and the 'rr' process.")
         self.excited_escape = float(excited_escape) if self.split else 1.0
+        p_line = self.excited_escape if (line_escape is None or not self.split) else float(line_escape)
+        self._escape = np.array([self.excited_escape, p_line, 1.0/excited_level**2])
         self.group_edges = None if group_edges is None else np.asarray(group_edges, dtype=float)
         if self.split:
             self.mu_e, self.w_e = quadrature.gauss_legendre(emission_sn)
@@ -123,7 +129,9 @@ class PIFrontSolver:
 
     def _rr_loss(self, T, rr, ag, agE):
         """Recombination energy leaving the gas per (n_e n_{m+1}) [keV cm^3/ns], shape (M, Z)."""
-        return agE + self.excited_escape*np.maximum(rr - ag, 0.0)*(1.5*T[:, None] + atomic.ETH[None, :])
+        p_fb, p_line, inv_n2 = self._escape
+        return agE + np.maximum(rr - ag, 0.0)*(p_fb*(1.5*T[:, None] + inv_n2*atomic.ETH[None, :])
+                                               + p_line*(1.0 - inv_n2)*atomic.ETH[None, :])
 
     def _rr_power(self, n, T, rr, ag=None, agE=None):
         """Energy density rate removed from the gas by recombination radiation [keV/(cm^3 ns)]."""
@@ -153,7 +161,7 @@ class PIFrontSolver:
         n_new, T_new, iters, ok = local_solve.solve_cells(
             np.ascontiguousarray(n), np.ascontiguousarray(T), self.n, self.T, U_old, self.n_atom,
             np.ascontiguousarray(I_pi), np.ascontiguousarray(e), np.ascontiguousarray(ag),
-            np.ascontiguousarray(agE), self.excited_escape, self.dt, self.energy, self._flags,
+            np.ascontiguousarray(agE), self._escape, self.dt, self.energy, self._flags,
             self.newton_tol, self.newton_max)
         if not ok.all():
             raise RuntimeError(f"Local solve failed at t={self.t + self.dt:.4e} ns in cells {np.flatnonzero(~ok)}")

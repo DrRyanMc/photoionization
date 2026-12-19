@@ -81,10 +81,13 @@ def main():
     parser.add_argument('--recombination', choices=('escape', 'split'), default='escape',
                         help='escape: all RR energy lost (paper); split: transport ground-capture photons')
     parser.add_argument('--excited-escape', type=float, default=1.0,
-                        help='split model: fraction of excited-capture RR energy that leaves the gas')
+                        help='split model: escape fraction of excited-capture free-bound photon energy')
+    parser.add_argument('--line-escape', type=float, default=None,
+                        help='split model: escape fraction of cascade-line energy (default: --excited-escape)')
     parser.add_argument('--emission-sn', type=int, default=8, help='S_N order of the recombination field')
     parser.add_argument('--isotropic', type=int, default=0, help='S_N order; 0 = normal beam (paper)')
     parser.add_argument('--cells', type=int, default=400)
+    parser.add_argument('--groups', type=int, default=340, help='linear groups over 1-5000 eV (340 = paper grid)')
     parser.add_argument('--dt', type=float, default=1e-4)
     parser.add_argument('--out', default='henis2022_fig10')
     parser.add_argument('--source-history', default=None,
@@ -96,7 +99,7 @@ def main():
         parser.error('--source-peak-ev requires --source-history')
     peak_keV = None if args.source_peak_ev is None else 1e-3*args.source_peak_ev
 
-    group_edges = multigroup.paper_group_edges()
+    group_edges = multigroup.make_group_edges(0.001, 5.0, args.groups, spacing='linear')
     sigma_pi = multigroup.group_cross_sections(group_edges, xsf.Nitrogen())
     raw_history = load_temperature_history(args.source_history) if args.source_history else None
     J = make_source(group_edges, history=raw_history, peak_keV=peak_keV)
@@ -117,6 +120,7 @@ def main():
                        processes=tuple(p for p in args.processes.split(',') if p), Te0=TE_INITIAL,
                        rate_scale=(args.collision_scale, args.rr_scale, args.collision_scale),
                        recombination=args.recombination, excited_escape=args.excited_escape,
+                       line_escape=args.line_escape,
                        group_edges=group_edges, emission_sn=args.emission_sn)
 
     solver = PIFrontSolver(edges, sigma_pi, N_ATOM, J, mu, w, dt=args.dt, tol=1e-8, **physics)

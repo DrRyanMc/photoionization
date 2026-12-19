@@ -4,8 +4,9 @@ Compiled per-cell backward-Euler solve for charge states and electron temperatur
 Same equations as PIFrontSolver._residual: for each cell, unknowns x = (n/N, T) with
     Rn = (n - n_old - dt K(T, n_e) n)/N
     RT = (U(n, T) - U_old - dt [sum_m e_m n_m - n_e sum_m n_{m+1} L_m(T)])/(1.5 N)
-where L_m = agE_m + f*max(rr_m - ag_m, 0)*(1.5 T + Eth_m) is the recombination energy leaving
-the gas (ag = agE = 0, f = 1 recovers "all recombination radiation escapes").
+where L_m = agE_m + max(rr_m - ag_m, 0)*(p_fb (1.5 T + Eth_m/n^2) + p_line Eth_m (1 - 1/n^2)) is the
+recombination energy leaving the gas (ag = agE = 0, p_fb = p_line = 1 recovers "all recombination
+radiation escapes").
 Newton with an analytic n-Jacobian and a finite-difference T column; if Newton fails, the
 same equation is solved by continuation in dt (theta*dt, theta -> 1).
 """
@@ -41,8 +42,13 @@ def cell_rates(T, mult, eii, rr, tbr):
 
 @njit(cache=True)
 def _rr_loss(T, rr, ag, agE, f, m):
-    """Energy radiated away per (n_e n_{m+1}) [keV cm^3/ns]: ground-capture photons + escaping excited captures."""
-    return agE[m] + f*max(rr[m] - ag[m], 0.0)*(1.5*T + _ETH[m])
+    """
+    Energy radiated away per (n_e n_{m+1}) [keV cm^3/ns]: ground-capture photons + escaping parts of
+    excited captures into level n: free-bound photon (1.5T + Eth/n^2, escape f[0]) and cascade lines
+    (Eth (1 - 1/n^2), escape f[1]); f = (p_fb, p_line, 1/n^2).
+    """
+    exc = max(rr[m] - ag[m], 0.0)
+    return agE[m] + exc*(f[0]*(1.5*T + f[2]*_ETH[m]) + f[1]*(1.0 - f[2])*_ETH[m])
 
 
 @njit(cache=True)
