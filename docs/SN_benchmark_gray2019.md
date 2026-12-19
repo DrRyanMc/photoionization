@@ -107,11 +107,64 @@ transported, excited-capture free-bound photons escape, cascade lines retained.
   Front speed scales roughly as n^-1.2, giving an effective density ≈3.2×10²⁰ cm⁻³ for the paper's
   front speed. The paper's density (molecules vs. atoms, gas temperature) should be confirmed with
   the authors.
-- **Remaining shape difference:** HELIOS T_R decreases steadily through the N VI plateau and Te
-  decreases roughly linearly with depth; ours keeps T_R ≈ 75–80 eV through the plateau and drops
-  sharply at the front, with Te ≈ 40 eV in the plateau and a thin hot layer at the boundary. In
-  our ground-state-only model He-like nitrogen is transparent below its 552 eV K edge, so the
-  plateau does not absorb; HELIOS's collisional-radiative model adds excited-state and
-  bound–bound (line) opacity there. Electron heat conduction (diffusion length ≈7 µm/ns at
-  100 eV, n_e ≈ 1.5×10²¹ cm⁻³) cannot explain it. The α, β, γ discrepancy (γ ≈ 10^0.4–10^1.9 for
-  N II–N V at 2.5×10²⁰) persists.
+- **Remaining shape difference:** within the N VI plateau our T_R (78 / 73 / 67 eV at 1 / 2 / 3 mm,
+  3 ns) already matches Gray's (78 / 72 / 68 eV); the T_R difference is beyond our front, which lags.
+  Our Te is lower in the plateau (≈40–45 eV vs. 58–75 eV) and has a thin hot layer at the boundary.
+  Excited levels and line transport (§6) were tested as the explanation. Electron heat conduction
+  (diffusion length ≈7 µm/ns at 100 eV, n_e ≈ 1.5×10²¹ cm⁻³) cannot explain it. The α, β, γ
+  discrepancy (γ ≈ 10^0.4–10^1.9 for N II–N V at 2.5×10²⁰) persists.
+
+## 6. Excited levels and line transport for He-like and H-like N
+
+`PIFrontSolver(excited=True)` (requires `recombination='split'`; driver flag `--excited`) adds a lumped
+n = 2 level for N VI (1s2l, g = 16, 425.9 eV above ground, ionization energy I₂ = 126.2 eV) and N VII
+(2l, g = 8, 500.3 eV, I₂ = 166.8 eV) — `SN/excited.py`, kinetics in `SN/level_solve.py`:
+
+| Process | Model |
+|---|---|
+| Resonance lines | He-α (1s² ¹S–1s2p ¹P, 430.69 eV, f = 0.675) and Ly-α (500.3 eV, f = 0.416); A of the lumped level from f (statistical sublevels) |
+| Line absorption / emission | Group cross sections from the profile fraction in each group (∫σ dE = πe²h f/m c); emission by complete redistribution into the diffuse S_N field, so trapping and escape come from the transport |
+| Line profile | Voigt: Doppler at T_ion (default 50 eV) and Lorentz FWHM (default 0.1 eV, electron-impact estimate at n_e ≈ 10²¹ cm⁻³); or `flat` over a chosen width (mimics a group-mean line opacity) |
+| Collisional excitation | van Regemorter (ḡ = max(0.2, 0.276 e^y E₁(y))); de-excitation by detailed balance |
+| Ionization from n = 2 | Photo: Kramers, g_bf = 1; electron impact: Lotz (a = 4.5×10⁻¹⁴ cm² eV², q = 1) |
+| Recombination into n = 2 | Three-body by detailed balance with Lotz; radiative: the excited part of the total RR rate (total − Milne ground capture) populates n = 2 instead of cascading instantly |
+
+`multigroup.insert_line_edges` resolves each line with a 0.1 eV core group and log-spaced wing groups
+(driver `--line-subgroups N --line-window-ev W`, default ±35 eV). At the N VI column of the plateau
+(≈10²⁰ cm⁻²) the He-α Lorentz wings are optically thick to ≈±12 eV (equivalent width ≈ 29 eV for a
+0.1 eV Lorentz width), so resolved line absorption is not negligible; a 15 eV base group would also
+smear it. A 30-group HELIOS-like grid puts the line in a ≈170 eV group, which as a group-mean opacity
+makes the whole group opaque (345–515 eV holds 28% of the energy of a 100 eV Planckian).
+
+Verification (`SN/tests/test_excited.py`): compiled vs. numpy rates; the generic kernel with no excited
+levels reproduces `SN.local_solve` residual and Jacobian to round-off; Jacobian vs. finite differences;
+collisional steady state = Boltzmann (n = 2) + Saha (ground and n = 2) to 10⁻⁷; photon balance
+(absorbed = photoionizations + photoexcitations) and energy balance to ≲10⁻⁹ in a coupled run.
+
+**Results** (nominal problem, 4.3×10²⁰ cm⁻³, `split`, 280 cells, S8; photon balance ≲2×10⁻⁹, energy
+≲2×10⁻⁷ of the input — the line scattering makes the coupling iteration converge to tol = 10⁻⁸ less
+tightly). Values at 3 ns:
+
+| Run | x(⟨Z⟩=2.5) 1/2/3 ns [mm] | T_R at 0/1/2/3 mm [eV] | Te at 0/1/2/3 mm [eV] | ⟨Z⟩(0) |
+|---|---|---|---|---|
+| ground states only (§5) | 0.56 / 2.34 / 3.71 | 84 / 78 / 73 / 67 | 116 / 45 / 38 / 29 | 6.09 |
+| n = 2 levels, resolved Voigt lines (394 groups) | 0.56 / 2.21 / 3.41 | 85 / 75 / 70 / 61 | 86 / 47 / 38 / 24 | 6.16 |
+| n = 2 levels, lines flat over 170 eV | 0.46 / 1.59 / 2.41 | 88 / 66 / 58 / 18 | 88 / 40 / 27 / 2 | 6.26 |
+| Gray Fig. 2 | ≈1.2 / 3.6 / 5.6 | 85 / 78 / 72 / 68 | 90 / ≈75 / ≈58 / 50 | ≈6.0 |
+
+- **Boundary temperature:** with the lines transported, Te(0) drops from 116 to 86 eV, matching
+  Gray's ≈90 eV. The hot boundary layer of the ground-state model came from retaining the cascade-line
+  energy (`line_escape=0`); explicitly transported He-α / Ly-α photons escape back through the source
+  face. Near the boundary 12–14% of He-like ions are in n = 2.
+- **Plateau:** T_R in the N VI plateau was already close to Gray's in the ground-state model; line
+  absorption lowers it by a few eV. In the plateau the n = 2 fraction is only ≈10⁻³ (Te ≈ 40 eV), so
+  excited-state photoabsorption is small there. Plateau Te (≈40–47 eV) stays well below Gray's
+  (58–75 eV), also at 2.5×10²⁰ cm⁻³ (43–49 eV). A single-temperature heat capacity 1.5 (n_i + n_e) T
+  instead of electrons only (cold ions) accounts for at most a factor 1.2.
+- **Front:** line absorption takes energy from the drive and slows the front (3.71 → 3.41 mm at 3 ns),
+  away from Gray's 5.6 mm. A HELIOS-like group-mean line opacity (flat over 170 eV) slows it much
+  more (2.41 mm) and makes T_R fall steeply, so coarse-group line smearing does not explain the
+  HELIOS profiles either.
+- Conclusion: excited levels and line transport fix the boundary temperature but not the front speed
+  or the plateau electron temperature; the density convention (§5) remains the largest single lever on
+  the front speed.
