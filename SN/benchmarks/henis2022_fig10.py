@@ -20,11 +20,22 @@ OUTPUT_TIMES = (0.2, 0.4, 0.6, 0.8, 1.0)
 TE_INITIAL = 1e-5  # keV; not given in the paper
 
 
+class ScaledCollisionsSolver(PIFrontSolver):
+    """Scales EII and TBR by the same factor, preserving detailed balance (sensitivity studies)."""
+
+    collision_scale = 1.0
+
+    def _coefficients(self, T):
+        eii, rr, tbr = super()._coefficients(T)
+        return self.collision_scale*eii, rr, self.collision_scale*tbr
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--physics', choices=('pi', 'full'), default='full',
                         help='pi: photoionization only; full: + Te equation, RR, EII, TBR')
     parser.add_argument('--processes', default='rr,eii,tbr', help='comma list used with --physics full')
+    parser.add_argument('--collision-scale', type=float, default=1.0, help='multiplies EII and TBR rates')
     parser.add_argument('--isotropic', type=int, default=0, help='S_N order; 0 = normal beam (paper)')
     parser.add_argument('--cells', type=int, default=400)
     parser.add_argument('--dt', type=float, default=1e-4)
@@ -41,7 +52,8 @@ def main():
         physics = dict(group_energy=0.5*(group_edges[:-1] + group_edges[1:]),
                        processes=tuple(p for p in args.processes.split(',') if p), Te0=TE_INITIAL)
 
-    solver = PIFrontSolver(edges, sigma_pi, N_ATOM, lambda t: J, mu, w, dt=args.dt, tol=1e-8, **physics)
+    ScaledCollisionsSolver.collision_scale = args.collision_scale
+    solver = ScaledCollisionsSolver(edges, sigma_pi, N_ATOM, lambda t: J, mu, w, dt=args.dt, tol=1e-8, **physics)
     U0 = np.sum(solver.U*solver.h) if solver.energy else 0.0
     snaps = solver.run(OUTPUT_TIMES[-1], OUTPUT_TIMES)
 
