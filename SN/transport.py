@@ -90,7 +90,7 @@ def sweep(edges, mu, sigma, psi_left, psi_right=None, q=None, psi_old=None, inv_
 
 def scalar_flux(psi, w):
     """Nodal scalar flux, shape (G, M, 2)."""
-    return np.einsum('n,gnij->gij', w, psi)
+    return np.tensordot(w, psi, axes=(0, 1))
 
 
 def cell_average(nodal):
@@ -100,7 +100,7 @@ def cell_average(nodal):
 
 def current(psi, mu, w):
     """Nodal net current, shape (G, M, 2)."""
-    return np.einsum('n,gnij->gij', w*mu, psi)
+    return np.tensordot(w*mu, psi, axes=(0, 1))
 
 
 def isotropic_inflow(mu, w, incident_current):

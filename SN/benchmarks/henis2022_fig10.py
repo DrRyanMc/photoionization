@@ -3,6 +3,7 @@ Henis & Salzmann (2022) Fig. 10 problem: N at 4.3e20 cm^-3, constant 100 eV blac
 incident current sigma_SB T^4. See docs/SN_benchmark_target.md.
 
 Usage: python -m SN.benchmarks.henis2022_fig10 [--physics pi|full] [--isotropic N] [--cells M] [--dt DT]
+           [--source-history PATH] [--source-peak-ev EV]
 """
 import argparse
 
@@ -30,6 +31,50 @@ class ScaledCollisionsSolver(PIFrontSolver):
         return self.collision_scale*eii, rr, self.collision_scale*tbr
 
 
+def load_temperature_history(path):
+    """Return (t [ns], T [keV]) from a t_ns,Teff_eV CSV; the first value is held back to t = 0."""
+    with open(path) as f:
+        rows = [line.split(',') for line in f if line.strip() and not line.startswith('#')]
+    t = np.array([float(r[0]) for r in rows[1:]])  # rows[0] is the header
+    T = 1e-3*np.array([float(r[1]) for r in rows[1:]])
+    if t[0] > 0.0:
+        t = np.concatenate(([0.0], t))
+        T = np.concatenate(([T[0]], T))
+    return t, T
+
+
+def scale_temperature_history(T, peak_keV=None):
+    """Return T [keV] rescaled so its maximum is peak_keV (unchanged if None)."""
+    if peak_keV is None:
+        return T
+    return T*(peak_keV/T.max())
+
+
+def make_source(group_edges, history=None, peak_keV=None, T_const=T_SOURCE, n_table=120):
+    """Return J(t) -> (G,) incident photon current [1/(cm^2 ns)] for a constant or history-driven source.
+
+    history is (t [ns], T [keV]); J interpolates a table of blackbody currents, linearly in log(J) vs log(T).
+    """
+    if history is None:
+        J = multigroup.incident_group_current(group_edges, T_const)
+        return lambda t: J
+
+    t_hist, T_hist = history
+    T_hist = scale_temperature_history(np.asarray(T_hist, dtype=float), peak_keV)
+    T_grid = np.geomspace(0.5*T_hist.min(), 1.01*T_hist.max(), n_table)
+    log_J = np.array([np.log(np.maximum(multigroup.incident_group_current(group_edges, T), 1e-300))
+                      for T in T_grid])
+    log_T_grid = np.log(T_grid)
+
+    def J(t):
+        log_T = np.log(np.interp(t, t_hist, T_hist))
+        i = min(max(np.searchsorted(log_T_grid, log_T, side='right') - 1, 0), n_table - 2)
+        w = (log_T - log_T_grid[i])/(log_T_grid[i + 1] - log_T_grid[i])
+        return np.exp((1.0 - w)*log_J[i] + w*log_J[i + 1])
+
+    return J
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--physics', choices=('pi', 'full'), default='full',
@@ -40,11 +85,28 @@ def main():
     parser.add_argument('--cells', type=int, default=400)
     parser.add_argument('--dt', type=float, default=1e-4)
     parser.add_argument('--out', default='henis2022_fig10')
+    parser.add_argument('--source-history', default=None,
+                        help='CSV t_ns,Teff_eV source temperature history (default: constant 100 eV)')
+    parser.add_argument('--source-peak-ev', type=float, default=None,
+                        help='rescale the history so its maximum temperature is this value [eV]')
     args = parser.parse_args()
+    if args.source_peak_ev is not None and args.source_history is None:
+        parser.error('--source-peak-ev requires --source-history')
+    peak_keV = None if args.source_peak_ev is None else 1e-3*args.source_peak_ev
 
     group_edges = multigroup.paper_group_edges()
     sigma_pi = multigroup.group_cross_sections(group_edges, xsf.Nitrogen())
-    J = multigroup.incident_group_current(group_edges, T_SOURCE)
+    raw_history = load_temperature_history(args.source_history) if args.source_history else None
+    J = make_source(group_edges, history=raw_history, peak_keV=peak_keV)
+    if raw_history is None:
+        source_t, source_T = np.array([0.0, OUTPUT_TIMES[-1]]), np.full(2, T_SOURCE)
+        description = f"constant T = {1e3*T_SOURCE:.0f} eV"
+    else:
+        source_t, raw_T = raw_history
+        source_T = scale_temperature_history(raw_T, peak_keV)
+        description = (f"history {args.source_history}, T = {1e3*source_T.min():.0f}-"
+                       f"{1e3*source_T.max():.0f} eV")
+    print(f"source: {description}")
     mu, w = quadrature.gauss_legendre(args.isotropic) if args.isotropic else quadrature.beam()
     edges = np.linspace(0.0, LENGTH, args.cells + 1)
     physics = {}
@@ -53,7 +115,7 @@ def main():
                        processes=tuple(p for p in args.processes.split(',') if p), Te0=TE_INITIAL)
 
     ScaledCollisionsSolver.collision_scale = args.collision_scale
-    solver = ScaledCollisionsSolver(edges, sigma_pi, N_ATOM, lambda t: J, mu, w, dt=args.dt, tol=1e-8, **physics)
+    solver = ScaledCollisionsSolver(edges, sigma_pi, N_ATOM, J, mu, w, dt=args.dt, tol=1e-8, **physics)
     U0 = np.sum(solver.U*solver.h) if solver.energy else 0.0
     snaps = solver.run(OUTPUT_TIMES[-1], OUTPUT_TIMES)
 
@@ -73,7 +135,8 @@ def main():
     np.savez(f"{args.out}.npz", x=x, times=np.array(OUTPUT_TIMES),
              zbar=np.array([zbar[t] for t in OUTPUT_TIMES]),
              Te=np.array([Te[t] for t in OUTPUT_TIMES]),
-             n=np.array([snaps[t][0] for t in OUTPUT_TIMES]))
+             n=np.array([snaps[t][0] for t in OUTPUT_TIMES]),
+             source_t=source_t, source_T_keV=source_T)
 
     fig, (ax_T, ax_Z) = plt.subplots(1, 2, figsize=(10, 4))
     for t in OUTPUT_TIMES:

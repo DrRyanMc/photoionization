@@ -14,7 +14,7 @@ Radiative recombination photons (energy 1.5 T + Eth) leave the system, as in the
 import numpy as np
 
 import Utils.Constants as Constants
-from SN import atomic, kinetics, transport
+from SN import atomic, kinetics, local_solve, transport
 
 PROCESSES = ('rr', 'eii', 'tbr')
 
@@ -52,6 +52,7 @@ class PIFrontSolver:
         if (processes or self.energy) and Z != atomic.Z:
             raise ValueError("Collisional processes and the energy equation use nitrogen data (Z = 7).")
         self.processes = tuple(processes)
+        self._flags = np.array([p in self.processes for p in ('eii', 'rr', 'tbr')])
         self.group_energy = None if group_energy is None else np.asarray(group_energy, dtype=float)
         self.charge = np.arange(Z + 1, dtype=float)
 
@@ -102,80 +103,17 @@ class PIFrontSolver:
         return Rn, RT
 
     def _local_solve(self, n, T, I_pi, e_pi):
-        """
-        Solve the per-cell (n, T) backward-Euler system for a fixed radiation field. Newton from
-        the current iterate first; if that fails (collisional ionization is autocatalytic, so
-        Newton can overshoot when dt*rate >> 1), continue in dt: solve the same equation with
-        theta*dt for theta increasing to 1, starting each stage from the previous solution.
-        """
-        n_new, T_new, total, ok = self._newton(n, T, I_pi, e_pi, self.dt)
-        if ok:
-            return n_new, T_new, total
-        theta, dtheta = 0.0, 0.125
-        n_c, T_c = self.n, self.T
-        while theta < 1.0:
-            step = min(dtheta, 1.0 - theta)
-            n_try, T_try, k, ok = self._newton(n_c, T_c, I_pi, e_pi, (theta + step)*self.dt)
-            total += k
-            if ok:
-                theta += step
-                n_c, T_c = n_try, T_try
-                dtheta = 2.0*step
-            else:
-                dtheta = 0.5*step
-                if dtheta < 1e-8:
-                    raise RuntimeError(f"Local solve failed at t={self.t + self.dt:.4e} ns (theta={theta:.3e})")
-        return n_c, T_c, total
-
-    def _newton(self, n, T, I_pi, e_pi, dt):
-        """Newton iteration for the backward-Euler system with step dt. Returns (n, T, iterations, converged)."""
-        M, L = n.shape
-        q = self.charge
-        eye = np.eye(L)[None, :, :]
-        prev_step = np.inf
-        for k in range(1, self.newton_max + 1):
-            coeffs = self._coefficients(T)
-            eii, rr, tbr = coeffs
-            Rn, RT = self._residual(n, T, coeffs, I_pi, e_pi, dt)
-            if not (np.all(np.isfinite(Rn)) and np.all(np.isfinite(RT))):
-                return n, T, k, False
-            if max(np.max(np.abs(Rn)), np.max(np.abs(RT)/T)) < self.newton_tol:
-                return n, T, k - 1, True
-            F = np.concatenate([Rn, RT[:, None]], axis=1)
-
-            # Analytic d/dn (scaled by n_atom on both sides, so the scaling cancels).
-            ne = (n @ q)[:, None]
-            K = kinetics.generator(I_pi + ne*eii, ne*(rr + ne*tbr))
-            dK_dne_n = np.einsum('mij,mj->mi', kinetics.generator(eii, rr + 2.0*ne*tbr), n)
-            J = np.zeros((M, L + 1, L + 1))
-            J[:, :L, :L] = eye - dt*K - dt*dK_dne_n[:, :, None]*q[None, None, :]
-            if self.energy:
-                Tc = T[:, None]
-                rr_e = rr*(1.5*Tc + atomic.ETH[None, :])
-                drr_dn = q[None, :]*np.sum(n[:, 1:]*rr_e, axis=1)[:, None]
-                drr_dn[:, 1:] += ne*rr_e
-                dgain_dn = -drr_dn
-                dgain_dn[:, :-1] += e_pi
-                J[:, L, :L] = (1.5*q[None, :]*Tc + atomic.B_CUM[None, :] - dt*dgain_dn)/1.5
-                dT = 1e-7*T
-                Rn_T, RT_T = self._residual(n, T + dT, self._coefficients(T + dT), I_pi, e_pi, dt)
-                J[:, :L, L] = (Rn_T - Rn)/dT[:, None]
-                J[:, L, L] = (RT_T - RT)/dT
-            else:
-                J[:, L, L] = 1.0
-
-            dx = -np.linalg.solve(J, F[:, :, None])[:, :, 0]
-            n = np.maximum(n + dx[:, :L]*self.n_atom[:, None], 0.0)
-            n *= (self.n_atom/n.sum(axis=1))[:, None]
-            T_new = np.clip(T + dx[:, L], 0.2*T, 5.0*T)
-            dT_rel = np.abs(T_new - T)/T
-            T = T_new
-            step = max(np.max(np.abs(dx[:, :L])), np.max(dT_rel))
-            # Ill-conditioned (dt*rate >> 1) systems stall at a round-off floor above newton_tol.
-            if step < self.newton_tol or (step < 1e-7 and step > 0.25*prev_step):
-                return n, T, k, True
-            prev_step = step
-        return n, T, self.newton_max, False
+        """Per-cell backward-Euler solve for (n, T) at a fixed radiation field (SN.local_solve)."""
+        M = n.shape[0]
+        e = e_pi if self.energy else np.zeros_like(I_pi)
+        U_old = self.U if self.energy else np.zeros(M)
+        n_new, T_new, iters, ok = local_solve.solve_cells(
+            np.ascontiguousarray(n), np.ascontiguousarray(T), self.n, self.T, U_old, self.n_atom,
+            np.ascontiguousarray(I_pi), np.ascontiguousarray(e), self.dt, self.energy, self._flags,
+            self.newton_tol, self.newton_max)
+        if not ok.all():
+            raise RuntimeError(f"Local solve failed at t={self.t + self.dt:.4e} ns in cells {np.flatnonzero(~ok)}")
+        return n_new, T_new, int(iters.max())
 
     # ---- time stepping --------------------------------------------------------------------
 

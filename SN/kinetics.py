@@ -40,12 +40,12 @@ def photoionization_rates(sigma_pi, phi):
     phi      : (G, M) cell-average scalar photon flux [photons/(cm^2 ns)]
     Returns (M, Z) photoionization rates [1/ns].
     """
-    return np.einsum('mg,gi->im', sigma_pi, phi)
+    return (sigma_pi @ phi).T
 
 
 def absorption_coefficient(n, sigma_pi):
     """n : (M, Z+1) densities [1/cm^3] -> (G, M) absorption coefficient [1/cm]."""
-    return np.einsum('mg,im->gi', sigma_pi, n[:, :-1])
+    return sigma_pi.T @ n[:, :-1].T
 
 
 def electron_density(n):

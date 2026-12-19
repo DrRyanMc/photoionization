@@ -7,20 +7,12 @@ energy equation on.
 import numpy as np
 import pytest
 
-from SN import atomic, kinetics, multigroup, quadrature
-from SN import photoionization as pi_module
+from SN import atomic, kinetics, local_solve, multigroup, quadrature
 from SN.photoionization import PIFrontSolver
 from Utils.CrossSectionFunctions import Nitrogen
 
 T_SOURCE = 0.1            # keV, blackbody source temperature for the nitrogen setup
 N_ATOM_NITROGEN = 4.3e20  # 1/cm^3
-
-
-class _JacobianCaptured(Exception):
-    """Raised by the np.linalg.solve spy once the Newton Jacobian has been recorded."""
-    def __init__(self, J):
-        super().__init__("jacobian captured")
-        self.J = J
 
 
 @pytest.fixture(scope="module")
@@ -262,10 +254,10 @@ def test_0d_radiative_recombination_cooling():
 
 
 # ---------------------------------------------------------------------------
-# 5. Analytic Newton Jacobian (captured from _local_solve) vs. a central
-#    finite-difference Jacobian of _residual, for n and T columns.
+# 5. Compiled per-cell residual and Jacobian (SN.local_solve) vs. the independent
+#    Python residual (PIFrontSolver._residual) and its central finite differences.
 # ---------------------------------------------------------------------------
-def test_newton_jacobian_matches_finite_difference(monkeypatch):
+def test_newton_jacobian_matches_finite_difference():
     rng = np.random.default_rng(42)
     M, G, L = 5, 3, atomic.Z + 1
 
@@ -296,27 +288,26 @@ def test_newton_jacobian_matches_finite_difference(monkeypatch):
     I_pi = rng.uniform(10.0, 100.0, size=(M, atomic.Z))
     e_pi = 0.1*I_pi
 
-    captured = {}
-
-    def spy(a, b):
-        captured['J'] = np.array(a, copy=True)
-        raise _JacobianCaptured(captured['J'])
-
-    monkeypatch.setattr(pi_module.np.linalg, 'solve', spy)
-    with pytest.raises(_JacobianCaptured):
-        solver._local_solve(n_eval, T_eval, I_pi, e_pi)
-
-    J = captured['J']
-    assert J.shape == (M, L + 1, L + 1)
+    J = np.zeros((M, L + 1, L + 1))
+    F_compiled = np.zeros((M, L + 1))
+    flags = np.array([True, True, True])
+    for i in range(M):
+        eii, rr, tbr = np.empty(atomic.Z), np.empty(atomic.Z), np.empty(atomic.Z)
+        local_solve.cell_rates(T_eval[i], True, True, True, eii, rr, tbr)
+        local_solve.cell_residual(n_eval[i], T_eval[i], solver.n[i], solver.U[i], solver.n_atom[i],
+                                  I_pi[i], e_pi[i], solver.dt, True, eii, rr, tbr, F_compiled[i])
+        local_solve.cell_jacobian(n_eval[i], T_eval[i], solver.n[i], solver.U[i], solver.n_atom[i],
+                                  I_pi[i], e_pi[i], solver.dt, True, flags, eii, rr, tbr,
+                                  F_compiled[i], J[i])
 
     def residual_vec(n, T):
         Rn, RT = solver._residual(n, T, solver._coefficients(T), I_pi, e_pi)
         return np.concatenate([Rn, RT[:, None]], axis=1)
 
-    # The analytic n-block in _local_solve is scaled by n_atom on both sides
-    # (it is d(Rn, RT)/d(n/n_atom), not d(Rn, RT)/dn -- see the comment in
-    # SN/photoionization.py above `J[:, :L, :L] = ...`), so the matching FD
-    # derivative divides by 2*dn/n_atom, not 2*dn.
+    F_python = residual_vec(n_eval, T_eval)
+    np.testing.assert_allclose(F_compiled, F_python, rtol=1e-10, atol=1e-12*np.abs(F_python).max())
+
+    # Jacobian is w.r.t. (n/n_atom, T), so the n finite differences divide by 2*dn/n_atom.
     J_fd = np.zeros((M, L + 1, L + 1))
     dn = 1e-6*n_atom
     for j in range(L):
