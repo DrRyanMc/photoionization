@@ -199,3 +199,27 @@ A rising source reproduces the paper's slow early ionization much better than a 
 one (full physics, front 0.126 cm vs ≈0.08 cm at 1 ns), supporting the explanation in §5.
 It does not fix the temperature: $T_e(0)$ is 37 eV (full physics) and 51 eV (no EII/TBR,
 which peaks at ≈110 eV at the front rather than at the source) vs ≈120 eV in the paper.
+
+**Recombination-energy retention (`recombination='split'`).** Ground-state captures (Milne
+relation) are transported; for excited captures (n = 2) the free-bound photon escapes with
+fraction `excited_escape` and the cascade lines with `line_escape`. Estimates for the dominant
+H-like → He-like channel near the source: He-α line-centre optical depth ≈ 300 within 12 µm
+and ≈10⁴ over 1 mm, and collisional de-excitation of 1s2p ¹P comparable to radiative decay at
+$n_e \approx 2\times10^{21}$ cm⁻³, so the lines are effectively trapped (`line_escape` ≈ 0).
+Constant 100 eV source, full physics, 1 ns:
+
+| Model | Te(0) at 0.2 / 0.6 / 1.0 ns [eV] | ⟨Z⟩(0) | x(⟨Z⟩=2.5) [cm] |
+|---|---|---|---|
+| escape (paper's assumption) | 32 / 39 / 42 | 5.46 | 0.206 |
+| split, free-bound 1, lines 1 | 32 / 40 / 43 | 5.50 | 0.211 |
+| split, free-bound 0.5, lines 0.5 | 35 / 55 / 71 | 5.62 | 0.221 |
+| split, free-bound 1, lines 0 (physical estimate) | 36 / 59 / 77 | 5.64 | 0.224 |
+| split, free-bound 0, lines 0 | 38 / 71 / 96 | 5.72 | 0.234 |
+| Paper Fig. 10 | ≈2 / ≈70 / ≈120 | ≈5.0 | ≈0.08 |
+
+Retaining recombination energy reproduces the level and rising time trend of the source
+temperature but heats only a thin (≲0.05 cm) layer and moves the front further, not closer.
+The paper's broad temperature ramp and short front still point to collisional ionization
+being much less effective in its model; our Voronov rates agree with the Lotz formula within
+a factor 0.4–3, and scaling them by 0.1–3 changes little, so rate uncertainty alone does
+not explain it.
