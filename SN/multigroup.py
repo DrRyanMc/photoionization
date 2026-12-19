@@ -116,6 +116,34 @@ def cross_section_breakpoints(material):
     return np.unique(pts)
 
 
+# Verner 1s subshell fit (E0 [keV], sigma0 [Mb], ya, P) for N I-N V, from Utils/CrossSectionFunctions.py.
+_N_K_SHELL = np.array([[0.1270, 47.48, 138.0, 1.252],
+                       [0.1242, 50.02, 91.00, 1.335],
+                       [0.1220, 52.35, 94.28, 1.335],
+                       [0.1070, 70.46, 53.42, 1.552],
+                       [0.1060, 73.04, 55.47, 1.528]])
+
+
+class WithoutInnerShell:
+    """Nitrogen cross sections with 1s photoionization removed for the given charge states (E >= Emax)."""
+
+    def __init__(self, material, levels=(0, 1, 2, 3)):
+        self.material = material
+        self.levels = tuple(levels)
+        self.Eth, self.Emax = material.Eth, material.Emax
+
+    def k_shell(self, E, level):
+        E0, sigma0, ya, P = _N_K_SHELL[level]
+        y = E/E0
+        return 1e-18*sigma0*(y - 1.0)**2*y**(0.5*P - 5.5)*(1.0 + np.sqrt(y/ya))**(-P)
+
+    def pi_n(self, E, level):
+        sigma = self.material.pi_n(E, level)
+        if level in self.levels and E >= self.Emax[level]:
+            sigma -= self.k_shell(E, level)
+        return sigma
+
+
 def _sub_edges(lo, hi, breakpoints):
     """Return sorted sub-interval edges within [lo, hi] including interior breakpoints."""
     interior = breakpoints[(breakpoints > lo) & (breakpoints < hi)]

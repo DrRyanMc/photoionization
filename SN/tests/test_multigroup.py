@@ -117,3 +117,16 @@ def test_planck_weighted_mean_independent_of_grouping(material):
     err_coarse = abs(mean_flat_coarse - mean_planck_fine)
     err_fine = abs(mean_flat_fine - mean_planck_fine)
     assert err_fine < err_coarse
+
+
+def test_without_inner_shell_removes_only_the_k_shell(material):
+    from SN.multigroup import WithoutInnerShell
+    w = WithoutInnerShell(material)
+    for m in range(4):
+        Em = material.Emax[m]
+        # Below the K edge nothing changes; just above it only the (smooth) L shell remains.
+        assert w.pi_n(0.9*Em, m) == material.pi_n(0.9*Em, m)
+        assert abs(w.pi_n(Em*(1 + 1e-9), m)/material.pi_n(Em*(1 - 1e-9), m) - 1) < 0.02
+        assert 0 < w.pi_n(0.6, m) < 0.1*material.pi_n(0.6, m)
+    for m in (4, 5, 6):
+        assert w.pi_n(0.6, m) == material.pi_n(0.6, m)

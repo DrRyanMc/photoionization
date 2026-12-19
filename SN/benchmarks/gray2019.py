@@ -152,6 +152,8 @@ def main():
     parser.add_argument('--transport-free-bound', action='store_true',
                         help='transport excited-capture free-bound photons (replaces --excited-escape)')
     parser.add_argument('--two-temperature', action='store_true', help='separate ion temperature')
+    parser.add_argument('--no-inner-shell', action='store_true',
+                        help='omit K-shell photoionization of N I-N IV (as in HELIOS-CR nominal N model)')
     parser.add_argument('--line-escape', type=float, default=None)
     parser.add_argument('--emission-sn', type=int, default=4, help='S_N order of the recombination field')
     parser.add_argument('--collision-scale', type=float, default=1.0,
@@ -172,7 +174,8 @@ def main():
     if args.excited and args.line_subgroups:
         group_edges = multigroup.insert_line_edges(group_edges, excited.E_LINE, 1e-4, 1e-3*args.line_window_ev,
                                                    args.line_subgroups)
-    sigma_pi = multigroup.group_cross_sections(group_edges, xsf.Nitrogen())
+    material = multigroup.WithoutInnerShell(xsf.Nitrogen()) if args.no_inner_shell else xsf.Nitrogen()
+    sigma_pi = multigroup.group_cross_sections(group_edges, material)
     group_energy = 0.5*(group_edges[:-1] + group_edges[1:])
     T_peak = 1e-3*args.t_peak_ev
     J = make_ramp_source(group_edges, T_peak, args.ramp_ns, scale=args.source_scale)
