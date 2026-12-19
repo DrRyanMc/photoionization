@@ -94,4 +94,24 @@ transported, excited-capture free-bound photons escape, cascade lines retained.
   is hardened, so γ is not strictly comparable.
 - **Density hypothesis:** 10 atm N₂ at 293 K is 2.5×10²⁰ molecules/cm³ (5.0×10²⁰ atoms). An
   effective 2.5×10²⁰ nuclei/cm³ would speed the front ≈1.7× and bring the §3 energy ratio to ≈0.8 at
-  3 ns. Runs at 2.5×10²⁰ and 5.0×10²⁰ are in progress.
+  3 ns. Results (`split`, 1× σT⁴):
+
+| Density [cm⁻³] | x(⟨Z⟩=2.5) at 1 / 2 / 3 ns [mm] | front speed 2–3 ns | Te(0), 3 ns |
+|---|---|---|---|
+| 2.5×10²⁰ | 0.99 / 4.26 / 6.94 | 2.7 mm/ns | 113 eV |
+| 4.3×10²⁰ | 0.56 / 2.33 / 3.71 | 1.4 mm/ns | 116 eV |
+| 5.0×10²⁰ | 0.49 / 1.99 / 3.11 | 1.1 mm/ns | 115 eV |
+| Gray Fig. 2 | ≈1.2 / 3.6 / 5.6 | ≈2.0 mm/ns | ≈90 eV |
+
+  At 2.5×10²⁰ the ⟨Z⟩ profiles nearly overlay the paper's at 1.0 and 2.5 ns but run ahead at 2–3 ns.
+  Front speed scales roughly as n^-1.2, giving an effective density ≈3.2×10²⁰ cm⁻³ for the paper's
+  front speed. The paper's density (molecules vs. atoms, gas temperature) should be confirmed with
+  the authors.
+- **Remaining shape difference:** HELIOS T_R decreases steadily through the N VI plateau and Te
+  decreases roughly linearly with depth; ours keeps T_R ≈ 75–80 eV through the plateau and drops
+  sharply at the front, with Te ≈ 40 eV in the plateau and a thin hot layer at the boundary. In
+  our ground-state-only model He-like nitrogen is transparent below its 552 eV K edge, so the
+  plateau does not absorb; HELIOS's collisional-radiative model adds excited-state and
+  bound–bound (line) opacity there. Electron heat conduction (diffusion length ≈7 µm/ns at
+  100 eV, n_e ≈ 1.5×10²¹ cm⁻³) cannot explain it. The α, β, γ discrepancy (γ ≈ 10^0.4–10^1.9 for
+  N II–N V at 2.5×10²⁰) persists.
