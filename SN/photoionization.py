@@ -22,7 +22,7 @@ PROCESSES = ('rr', 'eii', 'tbr')
 class PIFrontSolver:
     def __init__(self, edges, sigma_pi, n_atom, incident_current, mu, w, dt,
                  group_energy=None, Te0=1e-5, processes=(), n_init=None, c=Constants.c, lumped=True,
-                 tol=1e-10, max_iter=200, newton_tol=1e-11, newton_max=50):
+                 tol=1e-10, max_iter=200, newton_tol=1e-11, newton_max=25):
         """
         edges            : (M+1,) cell edges [cm]
         sigma_pi         : (Z, G) group photoionization cross sections [cm^2]
@@ -88,29 +88,59 @@ class PIFrontSolver:
         ne = n @ self.charge
         return ne*np.sum(n[:, 1:]*rr*(1.5*T[:, None] + atomic.ETH[None, :]), axis=1)
 
-    def _residual(self, n, T, coeffs, I_pi, e_pi):
+    def _residual(self, n, T, coeffs, I_pi, e_pi, dt=None):
         """Scaled backward-Euler residuals: (M, Z+1) for n, (M,) for the energy equation."""
+        dt = self.dt if dt is None else dt
         eii, rr, tbr = coeffs
         ne = (n @ self.charge)[:, None]
         K = kinetics.generator(I_pi + ne*eii, ne*(rr + ne*tbr))
-        Rn = (n - self.n - self.dt*np.einsum('mij,mj->mi', K, n))/self.n_atom[:, None]
+        Rn = (n - self.n - dt*np.einsum('mij,mj->mi', K, n))/self.n_atom[:, None]
         if not self.energy:
             return Rn, np.zeros_like(T)
         gain = np.sum(e_pi*n[:, :-1], axis=1) - self._rr_power(n, T, rr)
-        RT = (self._material_energy(n, T) - self.U - self.dt*gain)/(1.5*self.n_atom)
+        RT = (self._material_energy(n, T) - self.U - dt*gain)/(1.5*self.n_atom)
         return Rn, RT
 
     def _local_solve(self, n, T, I_pi, e_pi):
-        """Newton solve of the per-cell (n, T) backward-Euler system for a fixed radiation field."""
+        """
+        Solve the per-cell (n, T) backward-Euler system for a fixed radiation field. Newton from
+        the current iterate first; if that fails (collisional ionization is autocatalytic, so
+        Newton can overshoot when dt*rate >> 1), continue in dt: solve the same equation with
+        theta*dt for theta increasing to 1, starting each stage from the previous solution.
+        """
+        n_new, T_new, total, ok = self._newton(n, T, I_pi, e_pi, self.dt)
+        if ok:
+            return n_new, T_new, total
+        theta, dtheta = 0.0, 0.125
+        n_c, T_c = self.n, self.T
+        while theta < 1.0:
+            step = min(dtheta, 1.0 - theta)
+            n_try, T_try, k, ok = self._newton(n_c, T_c, I_pi, e_pi, (theta + step)*self.dt)
+            total += k
+            if ok:
+                theta += step
+                n_c, T_c = n_try, T_try
+                dtheta = 2.0*step
+            else:
+                dtheta = 0.5*step
+                if dtheta < 1e-8:
+                    raise RuntimeError(f"Local solve failed at t={self.t + self.dt:.4e} ns (theta={theta:.3e})")
+        return n_c, T_c, total
+
+    def _newton(self, n, T, I_pi, e_pi, dt):
+        """Newton iteration for the backward-Euler system with step dt. Returns (n, T, iterations, converged)."""
         M, L = n.shape
-        dt, q = self.dt, self.charge
+        q = self.charge
         eye = np.eye(L)[None, :, :]
+        prev_step = np.inf
         for k in range(1, self.newton_max + 1):
             coeffs = self._coefficients(T)
             eii, rr, tbr = coeffs
-            Rn, RT = self._residual(n, T, coeffs, I_pi, e_pi)
+            Rn, RT = self._residual(n, T, coeffs, I_pi, e_pi, dt)
+            if not (np.all(np.isfinite(Rn)) and np.all(np.isfinite(RT))):
+                return n, T, k, False
             if max(np.max(np.abs(Rn)), np.max(np.abs(RT)/T)) < self.newton_tol:
-                return n, T, k - 1
+                return n, T, k - 1, True
             F = np.concatenate([Rn, RT[:, None]], axis=1)
 
             # Analytic d/dn (scaled by n_atom on both sides, so the scaling cancels).
@@ -128,7 +158,7 @@ class PIFrontSolver:
                 dgain_dn[:, :-1] += e_pi
                 J[:, L, :L] = (1.5*q[None, :]*Tc + atomic.B_CUM[None, :] - dt*dgain_dn)/1.5
                 dT = 1e-7*T
-                Rn_T, RT_T = self._residual(n, T + dT, self._coefficients(T + dT), I_pi, e_pi)
+                Rn_T, RT_T = self._residual(n, T + dT, self._coefficients(T + dT), I_pi, e_pi, dt)
                 J[:, :L, L] = (Rn_T - Rn)/dT[:, None]
                 J[:, L, L] = (RT_T - RT)/dT
             else:
@@ -140,9 +170,12 @@ class PIFrontSolver:
             T_new = np.clip(T + dx[:, L], 0.2*T, 5.0*T)
             dT_rel = np.abs(T_new - T)/T
             T = T_new
-            if max(np.max(np.abs(dx[:, :L])), np.max(dT_rel)) < self.newton_tol:
-                return n, T, k
-        raise RuntimeError(f"Local Newton solve did not converge at t={self.t + self.dt:.4e} ns")
+            step = max(np.max(np.abs(dx[:, :L])), np.max(dT_rel))
+            # Ill-conditioned (dt*rate >> 1) systems stall at a round-off floor above newton_tol.
+            if step < self.newton_tol or (step < 1e-7 and step > 0.25*prev_step):
+                return n, T, k, True
+            prev_step = step
+        return n, T, self.newton_max, False
 
     # ---- time stepping --------------------------------------------------------------------
 
