@@ -89,7 +89,7 @@ def test_front_position_beam_retardation():
     snapshots = solver.run(0.8, output_times=(0.4, 0.8))
 
     for t, expected in ((0.4, 0.2), (0.8, 0.4)):
-        n, _ = snapshots[t]
+        n, _, _ = snapshots[t]
         x_f = _front_crossing(centers, n[:, 1] / n_atom, 0.5)
         print(f"beam retardation t={t}: x_f={x_f:.6f}, expected={expected}")
         assert abs(x_f - expected) < 0.01 * expected
