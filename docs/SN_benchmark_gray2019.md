@@ -168,3 +168,45 @@ tightly). Values at 3 ns:
 - Conclusion: excited levels and line transport fix the boundary temperature but not the front speed
   or the plateau electron temperature; the density convention (§5) remains the largest single lever on
   the front speed.
+
+## 7. Parameter studies (Gray Table I, Figs. 9 and 10)
+
+Gray's Figs. 9 (peak drive 80–140 eV at 10 atm) and 10 (2.5–40 atm at 100 eV) show α, β, γ for
+N III→N II, N V→N IV and N VI→N V at 0.5, 1, 2, 3 ns as 5-level colour bins (log α, log γ: bins of 0.8
+decades from 10⁻² to 10²; β: bins of 0.4 from 1 to 3; unpopulated states plotted as large).
+Digitized: `docs/data/gray2019_fig{9,10}_rates.csv` (every cell checked against the PDF).
+Our runs: ground-state `split` model (as §5), density 4.3×10²⁰ × (P / 10 atm) cm⁻³, 280 cells, S8;
+photon and energy balance ≲10⁻⁹. Comparison: `python -m SN.benchmarks.gray2019_params --fig all`
+(`docs/figures/gray2019_fig{9,10}_comparison.png`; front metrics in
+`docs/data/gray2019_param_front_metrics_sn.csv`).
+
+| Case | n [cm⁻³] | x(⟨Z⟩=2.5) 1/2/3 ns [mm] | speed 2–3 ns [mm/ns] | speed / (F_γ/n) | Te(0), 3 ns |
+|---|---|---|---|---|---|
+| 80 eV | 4.3×10²⁰ | 0.26 / 1.18 / 1.87 | 0.69 | 0.25 | 73 eV |
+| 90 eV | 4.3×10²⁰ | 0.40 / 1.71 / 2.71 | 1.00 | 0.25 | 99 eV |
+| 100 eV, 10 atm | 4.3×10²⁰ | 0.56 / 2.34 / 3.71 | 1.37 | 0.25 | 116 eV |
+| 120 eV | 4.3×10²⁰ | 0.96 / 3.87 / 6.16 | 2.29 | 0.24 | 143 eV |
+| 140 eV | 4.3×10²⁰ | 1.47 / 5.74 / >7 | — | — | 167 eV |
+| 2.5 atm | 1.1×10²⁰ | 2.27 / >7 / >7 | — | — | 90 eV |
+| 5 atm | 2.2×10²⁰ | 1.15 / 5.02 / >7 | — | — | 110 eV |
+| 20 atm | 8.6×10²⁰ | 0.27 / 1.06 / 1.59 | 0.54 | 0.20 | 109 eV |
+| 40 atm | 1.7×10²¹ | 0.13 / 0.46 / 0.63 | 0.17 | 0.13 | 94 eV |
+
+F_γ = 2.36×10²³ T_R³ cm⁻² s⁻¹ (Gray's/Drake's photon flux estimate).
+
+- **Front-speed trends:** after the ramp the front speed is a constant fraction (0.25) of F_γ/n from
+  80 to 120 eV, i.e. v ∝ T_R³/n, and falls below it at high pressure (0.20 at 20 atm, 0.13 at 40 atm)
+  as recombination (three-body) losses grow — the trend Gray describe qualitatively ("at very high
+  pressures three-body recombinations dominate"). At 2.5 and 5 atm the front leaves the 7 mm cell by
+  2 and 3 ns, as in Gray ("the front quickly moves through the gas cell"). Gray do not give front
+  positions for these runs.
+- **Rate ratios:** bin-level agreement is poor (exact bin 7–15%, within one bin 25–53%). The
+  differences are systematic and the same as for the nominal run (§5): our α and γ are 1–2 bins higher
+  for N V→N IV and N VI→N V (electron-impact ionization dominates at the state peaks, γ ≈ 10¹), and
+  N III→N II is collision-dominated (γ > 10^1.2) where Gray find γ ≈ 10⁻²–10^-0.4. Gray's Γ is a
+  post-processed Planckian estimate (Eq. 16), which overestimates photoionization of low charge states
+  where the spectrum is hardened, so these bins are not strictly comparable.
+- **Low pressure:** Gray's 2.5 and 5 atm panels are "unpopulated" (blue) at 2–3 ns for all three
+  transitions, i.e. the gas is ionized beyond N VI. Ours remains mostly N VI (mean fractions at 3 ns:
+  N VI 0.76 / N VII 0.19 / N VIII 0.04 at 2.5 atm), so HELIOS ionizes past the He-like shell far more
+  readily at low density — consistent with the higher plateau Te in HELIOS (§5–6).
