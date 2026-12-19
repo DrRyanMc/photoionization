@@ -156,6 +156,27 @@ def test_ground_fraction_physical(paper_flat_xs):
         assert np.all(ratio[:, m] <= 0.6)
 
 
+def test_compiled_ground_capture_matches_reference(paper_flat_xs):
+    """SN.recombination.ground_capture (used in the solver) vs the numpy reference, incl. the emission source."""
+    from SN import recombination
+    group_edges, sigma_pi, group_energy = paper_flat_xs
+    rng = np.random.default_rng(7)
+    M = 60
+    T = 10**rng.uniform(-5, np.log10(0.3), M)
+    n = rng.dirichlet(np.ones(atomic.Z + 1), size=M)*4.3e20
+    solver = PIFrontSolver(np.linspace(0.0, 1.0, M + 1), sigma_pi, 4.3e20, lambda t: np.zeros(sigma_pi.shape[1]),
+                           *quadrature.beam(), dt=1e-4, group_energy=group_energy, processes=('rr',),
+                           recombination='split', group_edges=group_edges, emission_sn=2)
+    spectrum, ag_ref, agE_ref = solver._ground_coefficients(T)
+    emission_ref = (n @ np.arange(atomic.Z + 1))[None, :]*np.einsum('im,img->gi', n[:, 1:], spectrum)
+
+    ag, agE = np.zeros((M, atomic.Z)), np.zeros((M, atomic.Z))
+    emission = np.empty((sigma_pi.shape[1], M))
+    recombination.ground_capture(T, n, atomic.rr_coeff(T), *solver._milne, group_energy, ag, agE, emission)
+    for got, ref in ((ag, ag_ref), (agE, agE_ref), (emission, emission_ref)):
+        np.testing.assert_allclose(got, ref, rtol=1e-10, atol=1e-12*np.abs(ref).max())
+
+
 # ---------------------------------------------------------------------------
 # 4. Optically thin, no source: split with excited_escape=1 must reproduce
 #    'escape' populations (same total RR rate) and nearly all emitted photons

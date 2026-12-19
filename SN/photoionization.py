@@ -21,6 +21,7 @@ import numpy as np
 
 import Utils.Constants as Constants
 from SN import atomic, kinetics, local_solve, quadrature, transport
+from SN import recombination as recomb_kernel
 
 PROCESSES = ('rr', 'eii', 'tbr')
 RECOMBINATION_MODELS = ('escape', 'split')
@@ -85,6 +86,7 @@ class PIFrontSolver:
         if self.split:
             self.mu_e, self.w_e = quadrature.gauss_legendre(emission_sn)
             self.psi_e = np.zeros((G, self.mu_e.size, M, 2))
+            self._milne = recomb_kernel.milne_tables(self.group_edges, self.sigma_pi)
 
         self.n = np.zeros((M, Z + 1))
         self.n[:, 0] = n_atom
@@ -189,10 +191,12 @@ class PIFrontSolver:
             psi = transport.sweep(self.edges, self.mu, sigma, psi_left, psi_old=self.psi,
                                   inv_cdt=inv_cdt, lumped=self.lumped)
             phi = transport.cell_average(transport.scalar_flux(psi, self.w))
-            spectrum, ag, agE = self._ground_coefficients(T_k)
+            M, Z = n_k.shape[0], self.sigma_pi.shape[0]
+            ag, agE = np.zeros((M, Z)), np.zeros((M, Z))
             if self.split:
-                # Isotropic ground-capture emission [photons/(cm^3 ns)] from the current iterate.
-                emission = (n_k @ self.charge)[None, :]*np.einsum('im,img->gi', n_k[:, 1:], spectrum)
+                emission = np.empty_like(phi)
+                rr_k = self._flags[1]*atomic.rr_coeff(T_k)
+                recomb_kernel.ground_capture(T_k, n_k, rr_k, *self._milne, self.group_energy, ag, agE, emission)
                 q = (emission/np.sum(self.w_e))[:, None, :, None]
                 psi_e = transport.sweep(self.edges, self.mu_e, sigma, np.zeros((sigma.shape[0], self.mu_e.size)),
                                         q=q, psi_old=self.psi_e, inv_cdt=inv_cdt, lumped=self.lumped)
