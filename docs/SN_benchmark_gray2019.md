@@ -317,3 +317,42 @@ emission) puts the front at 3.3 mm vs. 5.6 mm, i.e. HELIOS ionizes ≈1.7× more
 while also keeping the plateau hotter. Together with the §3 finding that Gray's profiles hold
 1.4–2.8× the energy a σT⁴ drive supplies (1.6× at 3 ns for 5.0×10²⁰), this points to a difference in
 energy accounting rather than opacity: test (4) above (EOS-based energy) is the most direct check.
+
+## 11. Test: energy accounting (EOS vs. populations)
+
+`PIFrontSolver(energy_model=...)` (driver `--energy-model`): `'populations'` (default; ionization and
+excitation energy charged from the level populations), `'lte_eos'` (internal energy from the Saha LTE EOS
+of `SN/eos.py` while kinetics and opacities stay non-LTE — the structure of an EOS-table code such as
+HELIOS, Eqs. 3–4 of MacFarlane 2006), and `'no_ionization'` (thermal energy 1.5 (N + n_e) T only; a bound).
+`SN/sesame.py` optionally reads SESAME 601 (mean ionization) from `SESAME_PATH` as a cross-check of the Saha
+EOS (nitrogen 25004: |Δ⟨Z⟩| < 0.35 for T ≥ 30 eV at 5.0×10²⁰ cm⁻³); the SESAME nitrogen EOS tables (5000,
+5001) contain no ionization terms. Licensed data are not in the repository; those tests skip without it.
+
+Results (free-bound transported; balances ≲2×10⁻⁷):
+
+| Run | front 1/2/3 ns [mm] | Te at 0/1/2/3 mm, 3 ns [eV] | T_R at 0/1/2/3 mm, 3 ns [eV] |
+|---|---|---|---|
+| 5.0×10²⁰, ground, populations | 0.49 / 2.12 / 3.53 | 122 / 50 / 42 / 29 | 87 / 81 / 78 / 71 |
+| 5.0×10²⁰, ground, LTE EOS | 0.46 / 2.09 / 3.48 | 108 / 49 / 42 / 29 | 87 / 81 / 77 / 71 |
+| 5.0×10²⁰, n = 2 levels, LTE EOS | 0.45 / 1.95 / 3.20 | 88 / 52 / 41 / 22 | 88 / 79 / 74 / 64 |
+| 5.0×10²⁰, ground, no ionization energy | 0.87 / 3.60 / 5.90 | 128 / 53 / 47 / 41 | 89 / 84 / 81 / 77 |
+| 4.3×10²⁰, ground, populations | 0.57 / 2.50 / 4.16 | 123 / 51 / 44 / 36 | 87 / 82 / 79 / 75 |
+| 4.3×10²⁰, ground, LTE EOS | 0.53 / 2.45 / 4.09 | 106 / 50 / 44 / 36 | 87 / 81 / 78 / 74 |
+| Gray Fig. 2 (5.0×10²⁰ per Gray 2018) | ≈1.2 / 3.6 / 5.6 | 90 / ≈75 / ≈58 / 50 | 85 / 78 / 72 / 68 |
+
+- **LTE EOS ≈ populations** (front within 2%): in the N VI plateau the LTE ⟨Z⟩ at the local Te (30–50 eV)
+  is already ≈5, so both charge nearly the same ionization energy. An LTE EOS table alone does not explain
+  the difference; it only lowers Te at the boundary.
+- **No ionization energy reproduces Gray's front at Gray's stated density**: 3.60 vs 3.6 mm at 2 ns and
+  5.9 vs 5.6 mm at 3 ns (1.0 ns: 0.87 vs ≈1.2 during the ramp), and its plateau T_R (84/81/77 eV) is a few
+  eV above Gray's.
+- **Gray's own profiles are consistent with this.** Counting thermal plus ionization energy, the digitized
+  Fig. 2 profiles at 5.0×10²⁰ hold 3.3 / 2.0 / 1.6× the energy a σT⁴ drive supplies by 1 / 2 / 3 ns, which
+  violates energy conservation. Counting thermal energy only, 1.8 / 1.09 / 0.94× — consistent with
+  conservation after the ramp. (At 4.3×10²⁰: 2.8 / 1.7 / 1.4× vs. 1.5 / 0.94 / 0.80×.)
+- Interpretation: the Gray 2019 HELIOS run behaves as if the energy spent ionizing nitrogen was not
+  charged to the plasma energy equation, e.g. an EOS whose internal energy lacks ionization terms (as the
+  SESAME nitrogen tables 5000/5001 do) combined with in-line non-LTE kinetics. This is an inference from
+  energy bookkeeping, not a documented fact, and should be confirmed with the authors / Prism. If correct,
+  their front speed overstates the physical one (≈1.7× at 5.0×10²⁰), and our population-based energy
+  accounting is the physically consistent choice.
