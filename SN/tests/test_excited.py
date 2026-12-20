@@ -8,10 +8,11 @@ import numpy as np
 import pytest
 
 import Utils.CrossSectionFunctions as xsf
-from SN import atomic, excited, level_solve, local_solve, multigroup, quadrature
+from SN import atomic, eos, excited, level_solve, local_solve, multigroup, quadrature
 from SN.photoionization import PIFrontSolver
 
 FLAGS = np.array([1.0, 1.0, 1.0])
+NO_EOS = np.zeros(0)
 
 
 def test_compiled_excited_rates_match_numpy():
@@ -80,8 +81,9 @@ def test_ground_network_matches_local_solve():
         level_solve.cell_coeffs(T, FLAGS, lo, kind, idx, False, ag, agE, f, b, d, e2, lam)
         F, J = np.empty(L + 1), np.empty((L + 1, L + 1))
         args = (n, T, inp['n_old'][i], inp['U_old'][i], inp['N'][i], q, B, lo, hi)
-        level_solve.cell_residual(*args, I, zeros, zeros, eabs, 1e-3, True, -1.0, b, d, e2, lam, F)
-        level_solve.cell_jacobian(*args, kind, idx, False, I, zeros, zeros, eabs, ag, agE, f, 1e-3, True, -1.0, FLAGS,
+        level_solve.cell_residual(*args, I, zeros, zeros, eabs, 1e-3, True, -1.0, NO_EOS, NO_EOS, b, d, e2, lam, F)
+        level_solve.cell_jacobian(*args, kind, idx, False, I, zeros, zeros, eabs, ag, agE, f, 1e-3, True, -1.0,
+                                  NO_EOS, NO_EOS, FLAGS,
                                   b, d, e2, lam, F, J)
         np.testing.assert_allclose(F, F_ref, rtol=1e-12, atol=1e-14*np.abs(F_ref).max())
         np.testing.assert_allclose(J, J_ref, rtol=1e-9, atol=1e-12*np.abs(J_ref).max())
@@ -101,8 +103,11 @@ def _excited_setup(rng):
     return L, (lo, hi, kind, idx), inp, q, B, c, erad
 
 
-@pytest.mark.parametrize('Ti_old', [-1.0, 0.03])
-def test_excited_jacobian_matches_finite_difference(Ti_old):
+@pytest.mark.parametrize('mode', ['populations', 'two_temperature', 'lte_eos'])
+def test_excited_jacobian_matches_finite_difference(mode):
+    Ti_old = 0.03 if mode == 'two_temperature' else -1.0
+    eos_logT, eos_logU = (eos.energy_table([1e20]) if mode == 'lte_eos' else (NO_EOS, NO_EOS[None, :]))
+    eos_logU = eos_logU[0]
     rng = np.random.default_rng(11)
     L, (lo, hi, kind, idx), inp, q, B, c, erad = _excited_setup(rng)
     K = lo.size
@@ -120,13 +125,13 @@ def test_excited_jacobian_matches_finite_difference(Ti_old):
             level_solve.cell_coeffs(T_, FLAGS, lo, kind, idx, True, ag, agE, f, b, d, e2, lam)
             F = np.empty(L + 1)
             level_solve.cell_residual(n_, T_, inp['n_old'][i], inp['U_old'][i], N, q, B, lo, hi, a, c, erad, eabs,
-                                      dt, True, Ti_old, b, d, e2, lam, F)
+                                      dt, True, Ti_old, eos_logT, eos_logU, b, d, e2, lam, F)
             return F, (b, d, e2, lam)
 
         F, coeffs = residual(n, T)
         J = np.empty((L + 1, L + 1))
         level_solve.cell_jacobian(n, T, inp['n_old'][i], inp['U_old'][i], N, q, B, lo, hi, kind, idx, True, a, c,
-                                  erad, eabs, ag, agE, f, dt, True, Ti_old, FLAGS, *coeffs, F, J)
+                                  erad, eabs, ag, agE, f, dt, True, Ti_old, eos_logT, eos_logU, FLAGS, *coeffs, F, J)
         J_fd = np.empty_like(J)
         dn = 1e-6*N
         for j in range(L):
@@ -151,7 +156,8 @@ def test_collisional_steady_state_is_lte():
     n[5:8] = N/3
     for _ in range(40):
         n, T_out, _, ok = level_solve.cell_solve(n, T, n, T, 0.0, N, q, B, lo, hi, kind, idx, True, zK, zK, erad,
-                                                 np.zeros(L), zZ, zZ, np.zeros(3), 1e3, False, -1.0, flags, 1e-13, 50)
+                                                 np.zeros(L), zZ, zZ, np.zeros(3), 1e3, False, -1.0, NO_EOS, NO_EOS,
+                                                 flags, 1e-13, 50)
         assert ok
     ne = n @ q
     boltz = excited.G_EXC/excited.G_LOWER*np.exp(-excited.E_EXC/T)
@@ -241,3 +247,39 @@ def test_two_temperature_run_conserves_energy(line_grid):
     assert abs(balance) < 1e-8*np.sum(h['energy_in'])
     ionized = solver.n @ solver.charge > 0.5*solver.n_atom
     assert ionized.any() and np.all(solver.Ti <= solver.T*(1 + 1e-9))
+
+
+def test_saha_eos():
+    N = 5e20
+    T = np.array([1e-4, 0.003, 0.03, 0.1, 2.0])
+    f, Z = eos.saha_fractions(N, T)
+    np.testing.assert_allclose(f.sum(axis=1), 1.0, rtol=1e-12)
+    np.testing.assert_allclose(Z, f @ np.arange(atomic.Z + 1), rtol=1e-12)
+    assert Z[0] < 1e-6 and Z[-1] > 6.99
+    for i in range(1, 4):
+        populated = f[i, :-1] > 1e-12
+        np.testing.assert_allclose((f[i, 1:]/f[i, :-1])[populated],
+                                   atomic.saha_ratio(T[i], Z[i]*N)[0][populated], rtol=1e-10)
+    logT, logU = eos.energy_table([N, 2*N])
+    Tq = np.array([0.0423, 0.077])
+    np.testing.assert_allclose(eos.interpolate(logT, logU, Tq), eos.internal_energy([N, 2*N], Tq), rtol=2e-4)
+
+
+@pytest.mark.parametrize('energy_model', ['lte_eos', 'no_ionization'])
+def test_energy_models_conserve_energy(line_grid, energy_model):
+    edges_E, sigma_pi, E = line_grid
+    J0 = multigroup.incident_group_current(edges_E, 0.1)
+    M = 16
+    solver = PIFrontSolver(np.linspace(0.0, 0.04, M + 1), sigma_pi, 4.3e20, lambda t: J0, *quadrature.beam(),
+                           dt=2e-4, group_energy=E, Te0=1e-3, processes=('rr', 'eii', 'tbr'), recombination='split',
+                           line_escape=0.0, transport_free_bound=True, group_edges=edges_E, emission_sn=4,
+                           energy_model=energy_model, tol=1e-11)
+    U0 = np.sum(solver.U*solver.h)
+    solver.run(0.02)
+    h = solver.history
+    balance = (np.sum(h['energy_in']) - np.sum(h['energy_out']) - h['radiation_energy'][-1]
+               - (h['material_energy'][-1] - U0) - np.sum(h['energy_rr']))
+    assert abs(balance) < 1e-8*np.sum(h['energy_in'])
+    assert (solver.n @ solver.charge > 0.5*solver.n_atom).any()
+    if energy_model == 'lte_eos':
+        np.testing.assert_allclose(solver.U, eos.internal_energy(solver.n_atom, solver.T), rtol=2e-4)

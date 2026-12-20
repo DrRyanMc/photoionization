@@ -152,6 +152,7 @@ def main():
     parser.add_argument('--transport-free-bound', action='store_true',
                         help='transport excited-capture free-bound photons (replaces --excited-escape)')
     parser.add_argument('--two-temperature', action='store_true', help='separate ion temperature')
+    parser.add_argument('--energy-model', choices=('populations', 'lte_eos', 'no_ionization'), default='populations')
     parser.add_argument('--no-inner-shell', action='store_true',
                         help='omit K-shell photoionization of N I-N IV (as in HELIOS-CR nominal N model)')
     parser.add_argument('--line-escape', type=float, default=None)
@@ -189,6 +190,7 @@ def main():
                    rate_scale=(cs, 1.0, cs), recombination=args.recombination,
                    excited_escape=args.excited_escape, line_escape=args.line_escape,
                    transport_free_bound=args.transport_free_bound, two_temperature=args.two_temperature,
+                   energy_model=args.energy_model,
                    group_edges=group_edges, emission_sn=args.emission_sn)
     if args.excited:
         physics.update(excited=True, line_profile=args.line_profile, line_ion_temperature=1e-3*args.line_ion_temp_ev,

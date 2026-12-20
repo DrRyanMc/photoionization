@@ -24,11 +24,12 @@ excited=True (needs 'split'): adds lumped n=2 levels of He-like and H-like N (SN
 import numpy as np
 
 import Utils.Constants as Constants
-from SN import atomic, excited as exc, kinetics, level_solve, local_solve, quadrature, transport
+from SN import atomic, eos, excited as exc, kinetics, level_solve, local_solve, quadrature, transport
 from SN import recombination as recomb_kernel
 
 PROCESSES = ('rr', 'eii', 'tbr')
 RECOMBINATION_MODELS = ('escape', 'split')
+ENERGY_MODELS = ('populations', 'lte_eos', 'no_ionization')
 
 
 class PIFrontSolver:
@@ -37,7 +38,7 @@ class PIFrontSolver:
                  recombination='escape', excited_escape=1.0, line_escape=None, excited_level=2,
                  group_edges=None, emission_sn=8, transport_free_bound=False,
                  excited=False, line_profile='voigt', line_ion_temperature=0.05, line_lorentz_fwhm=1e-4,
-                 line_flat_width=None, two_temperature=False,
+                 line_flat_width=None, two_temperature=False, energy_model='populations',
                  c=Constants.c, lumped=True,
                  tol=1e-10, max_iter=200, newton_tol=1e-11, newton_max=25):
         """
@@ -63,6 +64,9 @@ class PIFrontSolver:
         line_profile     : 'voigt' (line_ion_temperature [keV] Doppler, line_lorentz_fwhm [keV]) or 'flat'
                            (uniform over line_flat_width [keV])
         two_temperature  : separate ion temperature Ti (starts at Te0) coupled by Coulomb e-i exchange
+        energy_model     : 'populations' (ionization/excitation energy from the level populations), 'lte_eos'
+                           (internal energy from the Saha EOS of SN.eos, as in an EOS-table code) or
+                           'no_ionization' (thermal energy only; a bound)
         """
         self.edges = np.asarray(edges, dtype=float)
         self.h = np.diff(self.edges)
@@ -109,9 +113,14 @@ class PIFrontSolver:
         self.two_t = bool(two_temperature)
         if self.two_t and not self.energy:
             raise ValueError("two_temperature needs group_energy (the energy equation).")
+        if energy_model not in ENERGY_MODELS:
+            raise ValueError(f"energy_model must be one of {ENERGY_MODELS}")
+        if energy_model != 'populations' and (self.two_t or not self.energy):
+            raise ValueError("energy_model other than 'populations' needs the energy equation and one temperature.")
+        self.energy_model = energy_model
         L = Z + 1
         self.B = atomic.B_CUM if self.energy else None
-        if self.two_t:
+        if self.two_t or energy_model != 'populations':
             self._network = level_solve.ground_network()
         if self.excited:
             if not self.split:
@@ -135,6 +144,11 @@ class PIFrontSolver:
             self.n[:] = 0.0
             self.n[:, :np.shape(n_init)[1]] = n_init
         self.n_atom = self.n.sum(axis=1)
+        if energy_model == 'no_ionization':
+            self.B = np.zeros(L)
+        self._eos_logT, self._eos_logU = np.zeros(0), np.zeros((M, 0))
+        if energy_model == 'lte_eos':
+            self._eos_logT, self._eos_logU = eos.energy_table(self.n_atom)
         self.T = np.zeros(M) + Te0
         self.Ti = self.T.copy() if self.two_t else None
         self.psi = np.zeros((G, self.mu.size, M, 2))
@@ -152,6 +166,8 @@ class PIFrontSolver:
 
     def _material_energy(self, n, T, Ti=None):
         """Thermal + ionization energy density; with two temperatures, ions at Ti (default self.Ti)."""
+        if self.energy_model == 'lte_eos':
+            return eos.interpolate(self._eos_logT, self._eos_logU, T)
         if self.two_t:
             Ti = self.Ti if Ti is None else Ti
             return 1.5*(n @ self.charge + level_solve.CE_FLOOR*self.n_atom)*T + 1.5*self.n_atom*Ti + n @ self.B
@@ -262,7 +278,7 @@ class PIFrontSolver:
         n_new, T_new, iters, ok = level_solve.solve_cells(
             np.ascontiguousarray(n), np.ascontiguousarray(T), self.n, self.T, U_old, self.n_atom, self.charge,
             self.B, lo, hi, kind, idx, self.excited, a, c, erad, eabs, ag, agE, self._escape, self.dt, True,
-            Ti_old, self._flags, self.newton_tol, self.newton_max)
+            Ti_old, self._eos_logT, self._eos_logU, self._flags, self.newton_tol, self.newton_max)
         if not ok.all():
             raise RuntimeError(f"Local solve failed at t={self.t + self.dt:.4e} ns in cells {np.flatnonzero(~ok)}")
         return n_new, T_new, int(iters.max())
@@ -315,7 +331,7 @@ class PIFrontSolver:
                                         q=q, psi_old=self.psi_e, inv_cdt=inv_cdt, lumped=self.lumped)
                 phi = phi + transport.cell_average(transport.scalar_flux(psi_e, self.w_e))
             rates = self._photo_rates(phi)
-            if self.excited or self.two_t:
+            if self.excited or self.two_t or self.energy_model != 'populations':
                 n_new, T_new, k = self._local_solve_levels(n_k, T_k, rates, ag, agE)
             else:
                 n_new, T_new, k = self._local_solve(n_k, T_k, rates['I_pi'], rates['e_pi'], ag, agE)
