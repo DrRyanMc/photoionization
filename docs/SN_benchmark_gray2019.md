@@ -292,3 +292,28 @@ ApJ 833, 249 (2016) (the design studies Gray 2019 builds on).
 Testable next steps from this list: (1) drop K-shell photoabsorption for N I–N IV; (2) More-model
 ionization-potential depression; (3) excited levels for all ions (stepwise ionization); (4) an EOS-based
 energy equation as a sensitivity test.
+
+## 10. Test: no K-shell photoionization for N I–N IV
+
+`multigroup.WithoutInnerShell` (driver `--no-inner-shell`) removes the Verner 1s term above the K edge for
+N I–N IV; the remaining L-shell cross section is continuous across the old edge (within 1.5%), and the
+K shell is ≈20× the L shell just above it. Free-bound emission transported in all runs; values at 3 ns.
+
+| Run | front 1/2/3 ns [mm] | Te at 0/1/2/3 mm [eV] | T_R at 0/1/2/3 mm [eV] |
+|---|---|---|---|
+| 4.3×10²⁰, ground, with K | 0.57 / 2.50 / 4.16 | 123 / 51 / 44 / 36 | 87 / 82 / 79 / 75 |
+| 4.3×10²⁰, ground, no K | 0.55 / 2.52 / 4.19 | 123 / 51 / 44 / 35 | 87 / 81 / 79 / 74 |
+| 5.0×10²⁰, ground, with K | 0.49 / 2.12 / 3.53 | 122 / 50 / 42 / 29 | 87 / 81 / 78 / 71 |
+| 5.0×10²⁰, ground, no K | 0.47 / 2.14 / 3.56 | 122 / 50 / 41 / 27 | 87 / 81 / 77 / 70 |
+| 5.0×10²⁰, n = 2 levels, no K | 0.46 / 2.01 / 3.26 | 89 / 51 / 41 / 21 | 88 / 79 / 74 / 62 |
+| Gray Fig. 2 | ≈1.2 / 3.6 / 5.6 | 90 / ≈75 / ≈58 / 50 | 85 / 78 / 72 / 68 |
+
+The K shell changes the front by ≤1% and Te by ≤1 eV, although 20% of the drive photons (40% of its
+energy) lie above 400 eV: without it those photons are absorbed slightly further ahead by the L shell, and
+the energy-limited front speed is set by the total absorbed energy. Not the explanation.
+
+At Gray's stated density (5.0×10²⁰) our best physical model (n = 2 levels, transported free-bound
+emission) puts the front at 3.3 mm vs. 5.6 mm, i.e. HELIOS ionizes ≈1.7× more gas per unit absorbed energy
+while also keeping the plateau hotter. Together with the §3 finding that Gray's profiles hold
+1.4–2.8× the energy a σT⁴ drive supplies (1.6× at 3 ns for 5.0×10²⁰), this points to a difference in
+energy accounting rather than opacity: test (4) above (EOS-based energy) is the most direct check.
